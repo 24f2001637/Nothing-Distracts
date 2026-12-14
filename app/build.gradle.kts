@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.nothingdistracts.k9x4m2"
+    applicationId = "com.sahilbind.nothingdistracts"
     minSdk = 24
     targetSdk = 36
     versionCode = 1

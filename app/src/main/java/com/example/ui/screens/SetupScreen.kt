@@ -255,13 +255,14 @@ fun SetupScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .clickable { showPrivacySheet = true }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                         .testTag("privacy_footer_button"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -278,6 +279,12 @@ fun SetupScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Text(
+                    text = stringResource(R.string.developer_credit_footer),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.testTag("developer_credit_text")
+                )
             }
         }
     }
@@ -304,6 +311,12 @@ fun SetupScreen(
                 PrivacyBulletRow("No accounts, ads, or analytics")
                 PrivacyBulletRow("Notification text is never read or stored")
                 PrivacyBulletRow("Unselected apps are never modified")
+                NothingHairlineDivider(modifier = Modifier.padding(top = 4.dp))
+                Text(
+                    text = stringResource(R.string.developer_credit_about),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Spacer(modifier = Modifier.height(20.dp))
             }
         }

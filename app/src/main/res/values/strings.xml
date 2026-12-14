@@ -39,6 +39,8 @@
 
     <!-- Settings Screen -->
     <string name="setup_theme_title">APPEARANCE</string>
+    <string name="developer_credit_footer">BY SAHIL BIND</string>
+    <string name="developer_credit_about">Developed by Sahil Bind</string>
 
     <!-- Focus timer notification channel -->
     <string name="timer_channel_name">Focus Timer</string>
