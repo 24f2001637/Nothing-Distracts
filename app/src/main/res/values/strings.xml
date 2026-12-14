@@ -1,0 +1,48 @@
+<resources>
+    <string name="app_name">Nothing Distracts</string>
+    <string name="notification_listener_label">Nothing Distracts</string>
+    <string name="widget_small_name">Nothing Distracts 1×1</string>
+    <string name="widget_large_name">Nothing Distracts 2×2</string>
+    <string name="widget_description_small">One-tap toggle to silence notifications from your chosen apps.</string>
+    <string name="widget_description_large">One-tap toggle showing your silenced status and controlled app count.</string>
+
+    <!-- Navigation -->
+    <string name="nav_control">HOME</string>
+    <string name="nav_apps">APPS</string>
+    <string name="nav_profiles">PROFILES</string>
+    <string name="nav_setup">SETTINGS</string>
+
+    <!-- Main Control Screen -->
+    <string name="status_silenced">SILENCED</string>
+    <string name="status_active">ALLOWED</string>
+    <string name="status_working">UPDATING</string>
+    <string name="action_silence_now">Silence notifications</string>
+    <string name="action_restore_all">Restore notifications</string>
+    <string name="label_controlled_apps">CONTROLLED APPS</string>
+    <string name="label_active_profile">PROFILE</string>
+    <string name="label_focus_timer">FOCUS TIMER</string>
+    <string name="timer_off">OFF</string>
+    <string name="timer_remaining">RESTORES IN %1$s</string>
+    <string name="no_apps_selected_hint">Pick at least one app to silence.</string>
+
+    <!-- Apps Screen -->
+    <string name="apps_search_hint">Search apps…</string>
+    <string name="apps_empty">No matching apps found.</string>
+
+    <!-- Profiles Screen -->
+    <string name="profiles_title">PROFILES</string>
+    <string name="profiles_create">NEW PROFILE</string>
+    <string name="profiles_name_hint">Profile name (e.g. Deep Work)</string>
+    <string name="profiles_save">SAVE</string>
+    <string name="profiles_cancel">CANCEL</string>
+    <string name="profiles_delete">Delete profile</string>
+
+    <!-- Settings Screen -->
+    <string name="setup_theme_title">APPEARANCE</string>
+
+    <!-- Focus timer notification channel -->
+    <string name="timer_channel_name">Focus Timer</string>
+    <string name="timer_channel_desc">Alerts you when a focus timer finishes and notifications are restored.</string>
+    <string name="timer_finished_title">Nothing Distracts</string>
+    <string name="timer_finished_body">Focus timer ended. Notifications restored for %1$d apps.</string>
+</resources>
