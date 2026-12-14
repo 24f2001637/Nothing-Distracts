@@ -9,7 +9,11 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -47,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -55,7 +61,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import com.example.BuildConfig
 import com.example.R
 import com.example.model.ThemePreference
@@ -195,6 +205,7 @@ fun SetupScreen(
                     WidgetPinPreviewTile(
                         title = "1×1 Toggle",
                         isLarge = false,
+                        isSilenced = uiState.persisted.isSilenced,
                         controlledCount = uiState.persisted.selectedPackages.size,
                         onClick = {
                             requestPinWidget(
@@ -210,6 +221,7 @@ fun SetupScreen(
                     WidgetPinPreviewTile(
                         title = "2×2 Status",
                         isLarge = true,
+                        isSilenced = uiState.persisted.isSilenced,
                         controlledCount = uiState.persisted.selectedPackages.size,
                         onClick = {
                             requestPinWidget(
@@ -364,10 +376,23 @@ private fun SettingsActionRow(
 private fun WidgetPinPreviewTile(
     title: String,
     isLarge: Boolean,
+    isSilenced: Boolean,
     controlledCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val widgetBg by animateColorAsState(
+        targetValue = if (isSilenced) NothingRed else Color(0xFF161618),
+        animationSpec = tween(240),
+        label = "widgetPreviewBg"
+    )
+    val widgetBorder by animateColorAsState(
+        targetValue = if (isSilenced) Color(0xFFE83A40) else Color(0xFF2A2A2E),
+        animationSpec = tween(240),
+        label = "widgetPreviewBorder"
+    )
+    val bellIcon = if (isSilenced) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications
+
     Column(
         modifier = modifier
             .clip(MaterialTheme.shapes.large)
@@ -378,10 +403,11 @@ private fun WidgetPinPreviewTile(
     ) {
         Box(
             modifier = Modifier
-                .size(if (isLarge) 84.dp else 64.dp)
+                .size(if (isLarge) 92.dp else 68.dp)
                 .clip(RoundedCornerShape(22.dp))
-                .background(if (isLarge) NothingRed else Color(0xFF1D1D20))
-                .padding(12.dp),
+                .background(widgetBg)
+                .border(1.dp, widgetBorder, RoundedCornerShape(22.dp))
+                .padding(if (isLarge) 10.dp else 6.dp),
             contentAlignment = if (isLarge) Alignment.TopStart else Alignment.Center
         ) {
             if (isLarge) {
@@ -394,35 +420,83 @@ private fun WidgetPinPreviewTile(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsOff,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(if (isSilenced) Color(0x2EFFFFFF) else Color(0xFF26262B))
+                                .border(
+                                    0.75.dp,
+                                    if (isSilenced) Color(0x4DFFFFFF) else Color(0xFF36363C),
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = bellIcon,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                         Text(
                             text = String.format("%02d", controlledCount),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                             color = Color.White
                         )
                     }
+
+                    // Horizontal dot-matrix separator matching actual 2x2 widget
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                    ) {
+                        val dots = 11
+                        val r = 1.dp.toPx()
+                        val dotColor = if (isSilenced) Color(0x66FFFFFF) else Color(0x2EFFFFFF)
+                        val step = (size.width - r * 2f) / (dots - 1)
+                        for (i in 0 until dots) {
+                            drawCircle(
+                                color = dotColor,
+                                radius = r,
+                                center = Offset(r + i * step, size.height / 2f)
+                            )
+                        }
+                    }
+
                     Text(
-                        text = "SILENCED",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = if (isSilenced) "SILENCED" else "ALLOWED",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                         color = Color.White
                     )
                 }
             } else {
+                // 16-dot Nothing OS LED ring matching actual 1x1 widget
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val dots = 16
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val ringRadius = size.minDimension / 2f - 3.dp.toPx()
+                    val dotRadius = 1.1.dp.toPx()
+                    val dotColor = if (isSilenced) Color(0x99FFFFFF) else Color(0x3DFFFFFF)
+                    for (i in 0 until dots) {
+                        val angle = (2.0 * PI * i / dots) - PI / 2.0
+                        val x = cx + ringRadius * cos(angle).toFloat()
+                        val y = cy + ringRadius * sin(angle).toFloat()
+                        drawCircle(color = dotColor, radius = dotRadius, center = Offset(x, y))
+                    }
+                }
                 Icon(
-                    imageVector = Icons.Rounded.NotificationsOff,
+                    imageVector = bellIcon,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(if (isLarge) 12.dp else 32.dp))
+        Spacer(modifier = Modifier.height(if (isLarge) 12.dp else 36.dp))
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
