@@ -1,36 +1,6 @@
 package com.example.model
 
-enum class AppOpsMode(val cliValue: String) {
-    ALLOW("allow"),
-    IGNORE("ignore"),
-    DENY("deny"),
-    DEFAULT("default"),
-    UNKNOWN("unknown");
-
-    val isEffectivelyBlocked: Boolean
-        get() = this == IGNORE || this == DENY
-
-    companion object {
-        fun fromCliOutput(raw: String?): AppOpsMode {
-            val normalized = raw?.trim()?.lowercase() ?: return UNKNOWN
-            return when {
-                normalized.contains("ignore") -> IGNORE
-                normalized.contains("deny") -> DENY
-                normalized.contains("allow") -> ALLOW
-                normalized.contains("default") -> DEFAULT
-                normalized.contains("no operations") -> DEFAULT
-                else -> UNKNOWN
-            }
-        }
-
-        fun fromStorage(raw: String?): AppOpsMode =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: UNKNOWN
-    }
-}
-
 enum class ControlEngineType {
-    SHIZUKU_APPOPS,
-    SHIZUKU_STRICT,
     FALLBACK_LISTENER,
     NONE
 }
@@ -56,38 +26,13 @@ data class NotificationProfile(
 )
 
 /**
- * Exact snapshot of a package's notification state BEFORE Nothing Distracts silenced it.
- * Used to accurately restore original preferences without altering unselected apps
- * or mistakenly re-enabling apps that were already muted by the user.
+ * Snapshot of a controlled package while Nothing Distracts is actively silencing notifications.
+ * Guarantees unselected packages are never modified and exact silence scope is tracked.
  */
 data class OriginalAppNotificationState(
     val packageName: String,
-    val originalAppOpsMode: AppOpsMode,
-    val originalRuntimePermissionGranted: Boolean?,
-    val strictPermissionRevoked: Boolean,
-    val usedFallbackListener: Boolean,
-    val capturedAtEpochMs: Long
+    val capturedAtEpochMs: Long = 0L
 )
-
-data class ShizukuCapabilities(
-    val sdkInt: Int,
-    val uid: Int,
-    val isRoot: Boolean,
-    val appOpsSupported: Boolean,
-    val runtimePermissionSupported: Boolean,
-    val diagnosticSummary: String
-)
-
-sealed class ShizukuStatus {
-    data object NotInstalled : ShizukuStatus()
-    data object NotRunning : ShizukuStatus()
-    data object PermissionRequired : ShizukuStatus()
-    data class Ready(
-        val shizukuVersion: Int,
-        val capabilities: ShizukuCapabilities?
-    ) : ShizukuStatus()
-    data class Error(val message: String) : ShizukuStatus()
-}
 
 data class PackageOperationResult(
     val packageName: String,
@@ -114,7 +59,8 @@ data class PersistedAppState(
     val activeProfileId: String = BUILTIN_SOCIAL_PROFILE_ID,
     val profiles: List<NotificationProfile> = emptyList(),
     val originalStates: Map<String, OriginalAppNotificationState> = emptyMap(),
-    val strictPermissionMode: Boolean = false,
+    val muteVibrationWithDnd: Boolean = false,
+    val previousInterruptionFilter: Int? = null,
     val themePreference: ThemePreference = ThemePreference.DARK,
     val focusTimerEndEpochMs: Long? = null,
     val focusTimerDurationMinutes: Int? = null,

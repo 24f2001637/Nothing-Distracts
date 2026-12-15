@@ -9,8 +9,6 @@ import com.example.model.BatchOperationResult
 import com.example.model.ControlEngineType
 import com.example.model.InstalledAppInfo
 import com.example.model.PersistedAppState
-import com.example.model.ShizukuCapabilities
-import com.example.model.ShizukuStatus
 import com.example.model.ThemePreference
 import com.example.notification.FallbackNotificationBlockerService
 import com.example.widget.WidgetUpdater
@@ -39,10 +37,8 @@ data class MainUiState(
     val isApplyingToggle: Boolean = false,
     val searchQuery: String = "",
     val appFilter: AppListFilter = AppListFilter.ALL,
-    val shizukuStatus: ShizukuStatus = ShizukuStatus.NotRunning,
-    val fallbackListenerEnabled: Boolean = false,
-    val verifiedCapabilities: ShizukuCapabilities? = null,
-    val isProbingEngine: Boolean = false,
+    val listenerEnabled: Boolean = false,
+    val dndAccessGranted: Boolean = false,
     val lastBatchResult: BatchOperationResult? = null,
     val focusRemainingSeconds: Long = 0L,
     val activeTimerDurationMinutes: Int? = null,
@@ -52,14 +48,12 @@ data class MainUiState(
     val activeEnginePreview: ControlEngineType
         get() = when {
             persisted.isSilenced && persisted.activeEngine != ControlEngineType.NONE -> persisted.activeEngine
-            shizukuStatus is ShizukuStatus.Ready && persisted.strictPermissionMode -> ControlEngineType.SHIZUKU_STRICT
-            shizukuStatus is ShizukuStatus.Ready -> ControlEngineType.SHIZUKU_APPOPS
-            fallbackListenerEnabled -> ControlEngineType.FALLBACK_LISTENER
+            listenerEnabled -> ControlEngineType.FALLBACK_LISTENER
             else -> ControlEngineType.NONE
         }
 
     val isAnyEngineReady: Boolean
-        get() = shizukuStatus is ShizukuStatus.Ready || fallbackListenerEnabled
+        get() = listenerEnabled
 
     val filteredApps: List<InstalledAppInfo>
         get() {
@@ -83,8 +77,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as NothingDistractsApp
     private val repository = app.settingsRepository
-    private val shizukuController = app.shizukuController
     private val appsProvider = app.installedAppsProvider
+    private val dndController = app.dndVibrationController
     private val controlEngine = app.controlEngine
 
     private val installedAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
@@ -92,19 +86,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val isApplyingToggleFlow = MutableStateFlow(false)
     private val searchQueryFlow = MutableStateFlow("")
     private val appFilterFlow = MutableStateFlow(AppListFilter.ALL)
-    private val fallbackEnabledFlow = MutableStateFlow(false)
-    private val verifiedCapsFlow = MutableStateFlow<ShizukuCapabilities?>(null)
-    private val isProbingFlow = MutableStateFlow(false)
+    private val listenerEnabledFlow = MutableStateFlow(false)
+    private val dndAccessGrantedFlow = MutableStateFlow(false)
     private val lastBatchFlow = MutableStateFlow<BatchOperationResult?>(null)
     private val focusRemainingSecFlow = MutableStateFlow(0L)
     private val activeTimerMinutesFlow = MutableStateFlow<Int?>(null)
     private val transientBannerFlow = MutableStateFlow<String?>(null)
     private val showPermissionPromptFlow = MutableStateFlow(false)
 
-    // Remembers if the user tapped Silence / Focus Timer before granting permission,
-    // so the moment they grant Notification Access and return, we finish it automatically!
+    // Remembers if the user tapped Silence / Focus Timer / Stop Vibration before granting permission,
+    // so the moment they grant access and return, we finish it automatically.
     private var pendingSilenceAfterPermission: Boolean = false
     private var pendingTimerMinutesAfterPermission: Int? = null
+    private var pendingEnableDndMuteAfterPermission: Boolean = false
 
     private val iconCache = HashMap<String, Drawable?>()
 
@@ -113,17 +107,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         combine(installedAppsFlow, isLoadingAppsFlow, isApplyingToggleFlow, showPermissionPromptFlow) { apps, loading, applying, prompt ->
             Quad(apps, loading, applying, prompt)
         },
-        combine(searchQueryFlow, appFilterFlow, fallbackEnabledFlow, shizukuController.shizukuStatus) { q, f, fb, sh ->
-            Quad(q, f, fb, sh)
+        combine(searchQueryFlow, appFilterFlow, listenerEnabledFlow, dndAccessGrantedFlow) { q, f, enabled, dnd ->
+            Quad(q, f, enabled, dnd)
         },
         combine(
-            verifiedCapsFlow,
-            isProbingFlow,
             lastBatchFlow,
             combine(focusRemainingSecFlow, activeTimerMinutesFlow) { rem, mins -> rem to mins },
             transientBannerFlow
-        ) { caps, probing, batch, timerPair, banner ->
-            Quint(caps, probing, batch, timerPair, banner)
+        ) { batch, timerPair, banner ->
+            Triple(batch, timerPair, banner)
         }
     ) { persisted, core, mid, tail ->
         MainUiState(
@@ -134,14 +126,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showPermissionPrompt = core.fourth,
             searchQuery = mid.first,
             appFilter = mid.second,
-            fallbackListenerEnabled = mid.third,
-            shizukuStatus = mid.fourth,
-            verifiedCapabilities = tail.first,
-            isProbingEngine = tail.second,
-            lastBatchResult = tail.third,
-            focusRemainingSeconds = tail.fourth.first,
-            activeTimerDurationMinutes = tail.fourth.second ?: persisted.focusTimerDurationMinutes,
-            transientBanner = tail.fifth
+            listenerEnabled = mid.third,
+            dndAccessGranted = mid.fourth,
+            lastBatchResult = tail.first,
+            focusRemainingSeconds = tail.second.first,
+            activeTimerDurationMinutes = tail.second.second ?: persisted.focusTimerDurationMinutes,
+            transientBanner = tail.third
         )
     }.stateIn(
         scope = viewModelScope,
@@ -156,16 +146,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshPermissionsAndEngines() {
-        shizukuController.refreshStatus()
         val listenerNowEnabled = FallbackNotificationBlockerService.isEnabled(app)
-        fallbackEnabledFlow.value = listenerNowEnabled
+        listenerEnabledFlow.value = listenerNowEnabled
+        val dndNowGranted = dndController.isPolicyAccessGranted()
+        dndAccessGrantedFlow.value = dndNowGranted
 
-        val isReady = shizukuController.shizukuStatus.value is ShizukuStatus.Ready || listenerNowEnabled
-        if (isReady) {
+        if (dndNowGranted && pendingEnableDndMuteAfterPermission) {
+            pendingEnableDndMuteAfterPermission = false
+            setMuteVibrationWithDnd(true)
+        }
+
+        if (listenerNowEnabled) {
             showPermissionPromptFlow.value = false
-            if (shizukuController.shizukuStatus.value is ShizukuStatus.Ready && verifiedCapsFlow.value == null) {
-                probeShizukuEngine()
-            }
 
             // Seamlessly finish the user's intended action as soon as they return from granting access
             val pendingTimer = pendingTimerMinutesAfterPermission
@@ -190,17 +182,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isLoadingAppsFlow.value = false
             WidgetUpdater.updateAllWidgets(app)
 
-            // Ask for the single required permission right on first start so the app is ready immediately
+            // Ask for Notification Access right on first start so the app works immediately
             val current = repository.currentState()
             if (!current.onboardingCompleted) {
                 repository.setOnboardingCompleted(true)
-                shizukuController.refreshStatus()
                 val listenerEnabled = FallbackNotificationBlockerService.isEnabled(app)
-                fallbackEnabledFlow.value = listenerEnabled
-                val shizukuStatus = shizukuController.shizukuStatus.value
-                if (shizukuStatus is ShizukuStatus.PermissionRequired) {
-                    shizukuController.requestShizukuPermission()
-                } else if (shizukuStatus !is ShizukuStatus.Ready && !listenerEnabled) {
+                listenerEnabledFlow.value = listenerEnabled
+                if (!listenerEnabled) {
                     showPermissionPromptFlow.value = true
                 }
             }
@@ -214,9 +202,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Toggles notification silencing. If permissions are not yet granted, seamlessly opens
-     * the one-tap permission prompt (or directly requests Shizuku permission if Shizuku is running)
-     * and remembers the user's intent so silencing completes automatically upon return.
+     * Toggles notification silencing. If Notification Access is not yet granted, opens
+     * the one-tap permission prompt and remembers the user's intent so silencing completes
+     * automatically upon return.
      */
     fun toggleMasterSilence(onNeedPickApps: (() -> Unit)? = null) {
         if (isApplyingToggleFlow.value) return
@@ -229,21 +217,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                // Refresh live permission state first
-                shizukuController.refreshStatus()
                 val listenerEnabled = FallbackNotificationBlockerService.isEnabled(app)
-                fallbackEnabledFlow.value = listenerEnabled
-                val shizukuStatus = shizukuController.shizukuStatus.value
-
-                if (shizukuStatus !is ShizukuStatus.Ready && !listenerEnabled) {
+                listenerEnabledFlow.value = listenerEnabled
+                if (!listenerEnabled) {
                     pendingSilenceAfterPermission = true
-                    if (shizukuStatus is ShizukuStatus.PermissionRequired) {
-                        // Shizuku is already running — ask its one-tap permission directly!
-                        shizukuController.requestShizukuPermission()
-                    } else {
-                        // Show clean 1-tap Notification Access sheet for everyday users
-                        showPermissionPromptFlow.value = true
-                    }
+                    showPermissionPromptFlow.value = true
                     return@launch
                 }
             }
@@ -308,18 +286,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (!current.isSilenced) {
-                shizukuController.refreshStatus()
                 val listenerEnabled = FallbackNotificationBlockerService.isEnabled(app)
-                fallbackEnabledFlow.value = listenerEnabled
-                val shizukuStatus = shizukuController.shizukuStatus.value
-
-                if (shizukuStatus !is ShizukuStatus.Ready && !listenerEnabled) {
+                listenerEnabledFlow.value = listenerEnabled
+                if (!listenerEnabled) {
                     pendingTimerMinutesAfterPermission = minutes
-                    if (shizukuStatus is ShizukuStatus.PermissionRequired) {
-                        shizukuController.requestShizukuPermission()
-                    } else {
-                        showPermissionPromptFlow.value = true
-                    }
+                    showPermissionPromptFlow.value = true
                     return@launch
                 }
 
@@ -488,42 +459,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun requestShizukuPermission() {
-        shizukuController.requestShizukuPermission()
-    }
+    /**
+     * Toggles Do Not Disturb vibration suppression. Returns true if the caller should open
+     * Android's Do Not Disturb access settings screen so the user can grant policy access.
+     */
+    fun setMuteVibrationWithDnd(enabled: Boolean): Boolean {
+        val hasDndAccess = dndController.isPolicyAccessGranted()
+        dndAccessGrantedFlow.value = hasDndAccess
 
-    fun launchShizukuApp(): Boolean = shizukuController.launchShizukuManager()
+        if (enabled && !hasDndAccess) {
+            pendingEnableDndMuteAfterPermission = true
+            return true
+        }
 
-    fun probeShizukuEngine() {
-        if (isProbingFlow.value) return
+        pendingEnableDndMuteAfterPermission = false
         viewModelScope.launch {
-            isProbingFlow.value = true
-            shizukuController.refreshStatus()
-            fallbackEnabledFlow.value = FallbackNotificationBlockerService.isEnabled(app)
-            val caps = shizukuController.probeCapabilities()
-            verifiedCapsFlow.value = caps
-            if (caps != null) {
-                transientBannerFlow.value = "Deep Silence connected and verified."
+            repository.setMuteVibrationWithDnd(enabled)
+            withContext(Dispatchers.IO) {
+                controlEngine.syncDndPreferenceChange(enabled)
             }
-            isProbingFlow.value = false
         }
-    }
-
-    fun setStrictPermissionMode(enabled: Boolean) {
-        viewModelScope.launch {
-            repository.setStrictPermissionMode(enabled)
-        }
+        return false
     }
 
     fun setThemePreference(preference: ThemePreference) {
         viewModelScope.launch {
             repository.setThemePreference(preference)
-        }
-    }
-
-    fun completeOnboarding() {
-        viewModelScope.launch {
-            repository.setOnboardingCompleted(true)
         }
     }
 
@@ -559,11 +520,4 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
-    private data class Quint<A, B, C, D, E>(
-        val first: A,
-        val second: B,
-        val third: C,
-        val fourth: D,
-        val fifth: E
-    )
 }

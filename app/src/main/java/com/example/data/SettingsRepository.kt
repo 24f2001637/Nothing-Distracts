@@ -9,12 +9,14 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.model.AppOpsMode
 import com.example.model.ControlEngineType
 import com.example.model.NotificationProfile
 import com.example.model.OriginalAppNotificationState
 import com.example.model.PersistedAppState
 import com.example.model.ThemePreference
+import com.example.security.AndroidKeystoreCipher
+import com.example.security.PassThroughStorageCipher
+import com.example.security.StorageCipher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -26,13 +28,21 @@ private val Context.nothingDistractsDataStore: DataStore<Preferences> by prefere
     name = "nothing_distracts_prefs"
 )
 
-class SettingsRepository(private val dataStore: DataStore<Preferences>) {
+class SettingsRepository(
+    private val dataStore: DataStore<Preferences>,
+    private val storageCipher: StorageCipher = PassThroughStorageCipher
+) {
+
+    val isLocalEncryptionActive: Boolean
+        get() = storageCipher.isEncryptionActive
 
     val stateFlow: Flow<PersistedAppState> = dataStore.data.map { prefs ->
-        val profiles = deserializeProfiles(prefs[KEY_PROFILES_JSON])
+        val decryptedProfiles = prefs[KEY_PROFILES_JSON]?.let { storageCipher.decrypt(it) }
+        val profiles = deserializeProfiles(decryptedProfiles)
         val activeProfileId = prefs[KEY_ACTIVE_PROFILE_ID]
             ?: PersistedAppState.BUILTIN_SOCIAL_PROFILE_ID
-        val originalStates = deserializeOriginalStates(prefs[KEY_ORIGINAL_STATES_JSON])
+        val decryptedSnapshots = prefs[KEY_ORIGINAL_STATES_JSON]?.let { storageCipher.decrypt(it) }
+        val originalStates = deserializeOriginalStates(decryptedSnapshots)
         val theme = prefs[KEY_THEME_PREF]
             ?.let { raw -> ThemePreference.entries.firstOrNull { it.name == raw } }
             ?: ThemePreference.DARK
@@ -41,13 +51,15 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             ?: ControlEngineType.NONE
         val timerEnd = prefs[KEY_FOCUS_TIMER_END]?.takeIf { it > 0L }
         val timerMins = prefs[KEY_FOCUS_TIMER_MINUTES]?.takeIf { it > 0 }
+        val prevFilter = prefs[KEY_PREVIOUS_INTERRUPTION_FILTER]?.takeIf { it > 0 }
 
         PersistedAppState(
             isSilenced = prefs[KEY_IS_SILENCED] ?: false,
             activeProfileId = activeProfileId,
             profiles = profiles,
             originalStates = originalStates,
-            strictPermissionMode = prefs[KEY_STRICT_PERMISSION_MODE] ?: false,
+            muteVibrationWithDnd = prefs[KEY_MUTE_VIBRATION_DND] ?: false,
+            previousInterruptionFilter = prevFilter,
             themePreference = theme,
             focusTimerEndEpochMs = timerEnd,
             focusTimerDurationMinutes = timerMins,
@@ -66,7 +78,9 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
     suspend fun ensureDefaultProfileInitialized(detectedSocialPackages: Set<String>) {
         dataStore.edit { prefs ->
             val initialized = prefs[KEY_SOCIAL_INITIALIZED] ?: false
-            val existingProfiles = deserializeProfiles(prefs[KEY_PROFILES_JSON])
+            val existingProfiles = deserializeProfiles(
+                prefs[KEY_PROFILES_JSON]?.let { storageCipher.decrypt(it) }
+            )
             if (!initialized || existingProfiles.isEmpty()) {
                 val builtIn = NotificationProfile(
                     id = PersistedAppState.BUILTIN_SOCIAL_PROFILE_ID,
@@ -85,7 +99,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
                         }
                     }
                 }
-                prefs[KEY_PROFILES_JSON] = serializeProfiles(merged)
+                prefs[KEY_PROFILES_JSON] = storageCipher.encrypt(serializeProfiles(merged))
                 if (prefs[KEY_ACTIVE_PROFILE_ID] == null) {
                     prefs[KEY_ACTIVE_PROFILE_ID] = PersistedAppState.BUILTIN_SOCIAL_PROFILE_ID
                 }
@@ -96,7 +110,9 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
 
     suspend fun updateActiveProfilePackages(packageNames: Set<String>) {
         dataStore.edit { prefs ->
-            val profiles = deserializeProfiles(prefs[KEY_PROFILES_JSON]).toMutableList()
+            val profiles = deserializeProfiles(
+                prefs[KEY_PROFILES_JSON]?.let { storageCipher.decrypt(it) }
+            ).toMutableList()
             val activeId = prefs[KEY_ACTIVE_PROFILE_ID] ?: PersistedAppState.BUILTIN_SOCIAL_PROFILE_ID
             val index = profiles.indexOfFirst { it.id == activeId }
             if (index >= 0) {
@@ -111,7 +127,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
                     )
                 )
             }
-            prefs[KEY_PROFILES_JSON] = serializeProfiles(profiles)
+            prefs[KEY_PROFILES_JSON] = storageCipher.encrypt(serializeProfiles(profiles))
         }
     }
 
@@ -123,9 +139,11 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             isBuiltIn = false
         )
         dataStore.edit { prefs ->
-            val profiles = deserializeProfiles(prefs[KEY_PROFILES_JSON]).toMutableList()
+            val profiles = deserializeProfiles(
+                prefs[KEY_PROFILES_JSON]?.let { storageCipher.decrypt(it) }
+            ).toMutableList()
             profiles.add(profile)
-            prefs[KEY_PROFILES_JSON] = serializeProfiles(profiles)
+            prefs[KEY_PROFILES_JSON] = storageCipher.encrypt(serializeProfiles(profiles))
             prefs[KEY_ACTIVE_PROFILE_ID] = profile.id
         }
         return profile
@@ -134,9 +152,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
     suspend fun deleteProfile(profileId: String) {
         if (profileId == PersistedAppState.BUILTIN_SOCIAL_PROFILE_ID) return
         dataStore.edit { prefs ->
-            val profiles = deserializeProfiles(prefs[KEY_PROFILES_JSON])
-                .filterNot { it.id == profileId }
-            prefs[KEY_PROFILES_JSON] = serializeProfiles(profiles)
+            val profiles = deserializeProfiles(
+                prefs[KEY_PROFILES_JSON]?.let { storageCipher.decrypt(it) }
+            ).filterNot { it.id == profileId }
+            prefs[KEY_PROFILES_JSON] = storageCipher.encrypt(serializeProfiles(profiles))
             if (prefs[KEY_ACTIVE_PROFILE_ID] == profileId) {
                 prefs[KEY_ACTIVE_PROFILE_ID] = profiles.firstOrNull()?.id
                     ?: PersistedAppState.BUILTIN_SOCIAL_PROFILE_ID
@@ -159,7 +178,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { prefs ->
             prefs[KEY_IS_SILENCED] = isSilenced
             prefs[KEY_ACTIVE_ENGINE] = activeEngine.name
-            prefs[KEY_ORIGINAL_STATES_JSON] = serializeOriginalStates(originalStates)
+            prefs[KEY_ORIGINAL_STATES_JSON] = storageCipher.encrypt(serializeOriginalStates(originalStates))
             if (summary != null) {
                 prefs[KEY_LAST_OP_SUMMARY] = summary
             } else {
@@ -186,9 +205,19 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         }
     }
 
-    suspend fun setStrictPermissionMode(enabled: Boolean) {
+    suspend fun setMuteVibrationWithDnd(enabled: Boolean) {
         dataStore.edit { prefs ->
-            prefs[KEY_STRICT_PERMISSION_MODE] = enabled
+            prefs[KEY_MUTE_VIBRATION_DND] = enabled
+        }
+    }
+
+    suspend fun setPreviousInterruptionFilter(filter: Int?) {
+        dataStore.edit { prefs ->
+            if (filter != null && filter > 0) {
+                prefs[KEY_PREVIOUS_INTERRUPTION_FILTER] = filter
+            } else {
+                prefs.remove(KEY_PREVIOUS_INTERRUPTION_FILTER)
+            }
         }
     }
 
@@ -209,7 +238,8 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
         private val KEY_PROFILES_JSON = stringPreferencesKey("profiles_json")
         private val KEY_ORIGINAL_STATES_JSON = stringPreferencesKey("original_states_json")
-        private val KEY_STRICT_PERMISSION_MODE = booleanPreferencesKey("strict_permission_mode")
+        private val KEY_MUTE_VIBRATION_DND = booleanPreferencesKey("mute_vibration_with_dnd")
+        private val KEY_PREVIOUS_INTERRUPTION_FILTER = intPreferencesKey("previous_interruption_filter")
         private val KEY_THEME_PREF = stringPreferencesKey("theme_preference")
         private val KEY_FOCUS_TIMER_END = longPreferencesKey("focus_timer_end_epoch_ms")
         private val KEY_FOCUS_TIMER_MINUTES = intPreferencesKey("focus_timer_duration_minutes")
@@ -223,8 +253,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
 
         fun getInstance(context: Context): SettingsRepository {
             return instance ?: synchronized(this) {
-                instance ?: SettingsRepository(context.applicationContext.nothingDistractsDataStore)
-                    .also { instance = it }
+                instance ?: SettingsRepository(
+                    dataStore = context.applicationContext.nothingDistractsDataStore,
+                    storageCipher = AndroidKeystoreCipher()
+                ).also { instance = it }
             }
         }
 
@@ -280,12 +312,6 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             for (state in states.values) {
                 val obj = JSONObject()
                 obj.put("packageName", state.packageName)
-                obj.put("originalAppOpsMode", state.originalAppOpsMode.name)
-                if (state.originalRuntimePermissionGranted != null) {
-                    obj.put("originalRuntimePerm", state.originalRuntimePermissionGranted)
-                }
-                obj.put("strictRevoked", state.strictPermissionRevoked)
-                obj.put("fallback", state.usedFallbackListener)
                 obj.put("capturedAt", state.capturedAtEpochMs)
                 array.put(obj)
             }
@@ -302,17 +328,8 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
                     val pkg = obj.getString("packageName")
-                    val origPerm = if (obj.has("originalRuntimePerm")) {
-                        obj.getBoolean("originalRuntimePerm")
-                    } else {
-                        null
-                    }
                     map[pkg] = OriginalAppNotificationState(
                         packageName = pkg,
-                        originalAppOpsMode = AppOpsMode.fromStorage(obj.optString("originalAppOpsMode")),
-                        originalRuntimePermissionGranted = origPerm,
-                        strictPermissionRevoked = obj.optBoolean("strictRevoked", false),
-                        usedFallbackListener = obj.optBoolean("fallback", false),
                         capturedAtEpochMs = obj.optLong("capturedAt", 0L)
                     )
                 }

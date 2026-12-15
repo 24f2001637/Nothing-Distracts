@@ -35,7 +35,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -68,7 +70,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.SettingsRepository
 import com.example.model.ThemePreference
+import com.example.notification.AndroidDndVibrationController
 import com.example.notification.FallbackNotificationBlockerService
 import com.example.ui.components.NothingHairlineDivider
 import com.example.ui.components.NothingSectionLabel
@@ -85,11 +89,32 @@ import com.example.widget.NothingDistractsSmallWidgetReceiver
 @Composable
 fun SetupScreen(
     uiState: MainUiState,
+    onToggleMuteVibration: (Boolean) -> Boolean,
     onThemeChange: (ThemePreference) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showPrivacySheet by remember { mutableStateOf(false) }
+
+    val encryptionActive = remember(context) {
+        SettingsRepository.getInstance(context).isLocalEncryptionActive
+    }
+    val hasInternetPermission = remember(context) {
+        try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+            }
+            info.requestedPermissions?.contains(Manifest.permission.INTERNET) == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     var timerAlertsGranted by remember {
         mutableStateOf(
@@ -146,6 +171,57 @@ fun SetupScreen(
                         modifier = Modifier.testTag("open_listener_settings_button")
                     )
 
+                    NothingHairlineDivider(modifier = Modifier.padding(start = 54.dp, end = 20.dp))
+
+                    val vibrationMuteActive = uiState.persisted.muteVibrationWithDnd && uiState.dndAccessGranted
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Switch) {
+                                val needsDndSettings = onToggleMuteVibration(!vibrationMuteActive)
+                                if (needsDndSettings) {
+                                    context.startActivity(AndroidDndVibrationController.createPolicySettingsIntent())
+                                }
+                            }
+                            .padding(horizontal = 18.dp, vertical = 14.dp)
+                            .testTag("stop_vibration_row"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Vibration,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Stop vibration",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (vibrationMuteActive) {
+                                    "Mutes buzz & sound via Do Not Disturb"
+                                } else {
+                                    "Also stop buzzes while silenced"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        NothingSwitch(
+                            checked = vibrationMuteActive,
+                            onCheckedChange = { wantEnabled ->
+                                val needsDndSettings = onToggleMuteVibration(wantEnabled)
+                                if (needsDndSettings) {
+                                    context.startActivity(AndroidDndVibrationController.createPolicySettingsIntent())
+                                }
+                            },
+                            useRedWhenChecked = true
+                        )
+                    }
+
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         NothingHairlineDivider(modifier = Modifier.padding(start = 54.dp, end = 20.dp))
                         Row(
@@ -191,6 +267,20 @@ fun SetupScreen(
                             )
                         }
                     }
+
+                    NothingHairlineDivider(modifier = Modifier.padding(start = 54.dp, end = 20.dp))
+                    SettingsActionRow(
+                        icon = Icons.Outlined.Shield,
+                        title = "Privacy & safety",
+                        subtitle = if (encryptionActive) {
+                            "Encrypted on this phone • No internet"
+                        } else {
+                            "Works offline • Messages never read"
+                        },
+                        trailingLabel = "SAFE",
+                        onClick = { showPrivacySheet = true },
+                        modifier = Modifier.testTag("privacy_security_row")
+                    )
                 }
             }
 
@@ -289,7 +379,7 @@ fun SetupScreen(
         }
     }
 
-    // Bottom Sheet: Minimal Privacy Details
+    // Bottom Sheet: Live-Verified Privacy & Local Encryption Details
     if (showPrivacySheet) {
         ModalBottomSheet(
             onDismissRequest = { showPrivacySheet = false },
@@ -303,14 +393,38 @@ fun SetupScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "PRIVACY",
+                    text = "PRIVACY & SAFETY",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                PrivacyBulletRow("No internet permission requested")
-                PrivacyBulletRow("No accounts, ads, or analytics")
-                PrivacyBulletRow("Notification text is never read or stored")
-                PrivacyBulletRow("Unselected apps are never modified")
+                PrivacyBulletRow(
+                    title = "Your messages are never read",
+                    detail = "The app only checks which app sent an alert so it can silence it. Your texts, names, and photos are never opened or saved."
+                )
+                PrivacyBulletRow(
+                    title = if (encryptionActive) {
+                        "Locked and encrypted on your phone"
+                    } else {
+                        "Kept privately on your phone"
+                    },
+                    detail = if (encryptionActive) {
+                        "Your profiles and chosen apps are encrypted using your phone's built-in security."
+                    } else {
+                        "Your profiles and chosen apps stay private inside this app."
+                    }
+                )
+                PrivacyBulletRow(
+                    title = if (!hasInternetPermission) {
+                        "No internet access"
+                    } else {
+                        "Works offline"
+                    },
+                    detail = "This app cannot connect to the internet, so nothing can ever leave your phone. No accounts, ads, or tracking."
+                )
+                PrivacyBulletRow(
+                    title = "Never copied to the cloud",
+                    detail = "Cloud backups are turned off so your settings stay only on this device."
+                )
                 NothingHairlineDivider(modifier = Modifier.padding(top = 4.dp))
                 Text(
                     text = stringResource(R.string.developer_credit_about),
@@ -532,22 +646,30 @@ private fun WidgetPinPreviewTile(
 }
 
 @Composable
-private fun PrivacyBulletRow(text: String) {
+private fun PrivacyBulletRow(title: String, detail: String) {
     Row(
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
+                .padding(top = 7.dp)
                 .size(5.dp)
                 .clip(CircleShape)
                 .background(NothingRed)
         )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

@@ -354,6 +354,9 @@ fun NothingDistractsRoot(
                             composable(ROUTE_SETUP) {
                                 SetupScreen(
                                     uiState = uiState,
+                                    onToggleMuteVibration = { enabled ->
+                                        viewModel.setMuteVibrationWithDnd(enabled)
+                                    },
                                     onThemeChange = { viewModel.setThemePreference(it) }
                                 )
                             }

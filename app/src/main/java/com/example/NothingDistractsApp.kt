@@ -2,21 +2,21 @@ package com.example
 
 import android.app.Application
 import com.example.data.SettingsRepository
+import com.example.notification.AndroidDndVibrationController
+import com.example.notification.DndVibrationController
 import com.example.notification.FallbackNotificationBlockerService
 import com.example.notification.InstalledAppsProvider
 import com.example.notification.NotificationControlEngine
-import com.example.shizuku.PrivilegedNotificationController
-import com.example.shizuku.ShizukuControllerImpl
 
 class NothingDistractsApp : Application() {
 
     lateinit var settingsRepository: SettingsRepository
         private set
 
-    lateinit var shizukuController: PrivilegedNotificationController
+    lateinit var installedAppsProvider: InstalledAppsProvider
         private set
 
-    lateinit var installedAppsProvider: InstalledAppsProvider
+    lateinit var dndVibrationController: DndVibrationController
         private set
 
     lateinit var controlEngine: NotificationControlEngine
@@ -25,17 +25,12 @@ class NothingDistractsApp : Application() {
     override fun onCreate() {
         super.onCreate()
         settingsRepository = SettingsRepository.getInstance(this)
-        shizukuController = ShizukuControllerImpl(this)
         installedAppsProvider = InstalledAppsProvider(this)
+        dndVibrationController = AndroidDndVibrationController(this)
         controlEngine = NotificationControlEngine(
             repository = settingsRepository,
-            shizukuController = shizukuController,
-            isFallbackListenerEnabled = { FallbackNotificationBlockerService.isEnabled(this) }
+            isListenerEnabled = { FallbackNotificationBlockerService.isEnabled(this) },
+            dndController = dndVibrationController
         )
-    }
-
-    override fun onTerminate() {
-        shizukuController.release()
-        super.onTerminate()
     }
 }

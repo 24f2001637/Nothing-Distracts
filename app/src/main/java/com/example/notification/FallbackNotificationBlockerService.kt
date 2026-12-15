@@ -17,12 +17,12 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Optional fallback NotificationListenerService used ONLY when Shizuku is unavailable.
+ * Content-blind Android NotificationListenerService that silences notifications from the user's
+ * selected applications using only standard Android APIs.
  *
  * Privacy guarantee:
  * - Strictly inspects ONLY `sbn.packageName` and `sbn.key`.
  * - NEVER reads, logs, stores, or transmits notification titles, text, icons, or extras.
- * - Clearly disclosed to users that notifications may briefly appear or sound before dismissal.
  */
 class FallbackNotificationBlockerService : NotificationListenerService() {
 
@@ -30,6 +30,9 @@ class FallbackNotificationBlockerService : NotificationListenerService() {
 
     @Volatile
     private var fallbackActive: Boolean = false
+
+    @Volatile
+    private var muteEffectsActive: Boolean = false
 
     @Volatile
     private var silencedPackages: Set<String> = emptySet()
@@ -44,11 +47,16 @@ class FallbackNotificationBlockerService : NotificationListenerService() {
             repository.stateFlow.collectLatest { state ->
                 val shouldBlockViaFallback =
                     state.isSilenced && state.activeEngine == ControlEngineType.FALLBACK_LISTENER
+                val shouldMuteEffects = shouldBlockViaFallback && state.muteVibrationWithDnd
                 fallbackActive = shouldBlockViaFallback
+                muteEffectsActive = shouldMuteEffects
                 silencedPackages = if (shouldBlockViaFallback) state.selectedPackages else emptySet()
 
-                if (shouldBlockViaFallback && isConnected) {
-                    dismissCurrentNotificationsFor(silencedPackages)
+                if (isConnected) {
+                    applyNotificationEffectsHint(shouldMuteEffects)
+                    if (shouldBlockViaFallback) {
+                        dismissCurrentNotificationsFor(silencedPackages)
+                    }
                 }
             }
         }
@@ -57,6 +65,7 @@ class FallbackNotificationBlockerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         isConnected = true
+        applyNotificationEffectsHint(muteEffectsActive)
         if (fallbackActive && silencedPackages.isNotEmpty()) {
             dismissCurrentNotificationsFor(silencedPackages)
         }
@@ -80,6 +89,25 @@ class FallbackNotificationBlockerService : NotificationListenerService() {
         }
     }
 
+    /**
+     * Uses Android's official `requestListenerHints(HINT_HOST_DISABLE_NOTIFICATION_EFFECTS)` API
+     * (API 24+) to ask the OS to suppress notification vibration and sound while leaving calls intact.
+     */
+    private fun applyNotificationEffectsHint(disableEffects: Boolean) {
+        try {
+            val desiredHints = if (disableEffects) {
+                HINT_HOST_DISABLE_NOTIFICATION_EFFECTS
+            } else {
+                0
+            }
+            if (currentListenerHints != desiredHints) {
+                requestListenerHints(desiredHints)
+            }
+        } catch (_: Throwable) {
+            // Safe guard if system binder is temporarily unavailable
+        }
+    }
+
     private fun dismissCurrentNotificationsFor(packages: Set<String>) {
         if (packages.isEmpty()) return
         try {
@@ -95,6 +123,9 @@ class FallbackNotificationBlockerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        if (isConnected && muteEffectsActive) {
+            applyNotificationEffectsHint(false)
+        }
         serviceScope.cancel()
         super.onDestroy()
     }

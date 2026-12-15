@@ -2,22 +2,18 @@ package com.example
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.example.data.SettingsRepository
-import com.example.model.AppOpsMode
 import com.example.model.ControlEngineType
-import com.example.model.ShizukuCapabilities
-import com.example.model.ShizukuStatus
+import com.example.notification.AndroidDndVibrationController
+import com.example.notification.DndVibrationController
 import com.example.notification.NotificationControlEngine
 import com.example.notification.SocialMediaCatalog
-import com.example.shizuku.PrivilegedNotificationController
-import com.example.shizuku.ShizukuNotificationUserService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -34,53 +30,17 @@ class NotificationControlEngineTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private class FakeShizukuController(
-        initialStatus: ShizukuStatus = ShizukuStatus.Ready(13, null),
-        initialModes: MutableMap<String, AppOpsMode> = mutableMapOf(),
-        initialPerms: MutableMap<String, Boolean> = mutableMapOf()
-    ) : PrivilegedNotificationController {
-
-        val mutableStatus = MutableStateFlow(initialStatus)
-        override val shizukuStatus: StateFlow<ShizukuStatus> = mutableStatus
-
-        val appOpsModes: MutableMap<String, AppOpsMode> = initialModes
-        val runtimePermissions: MutableMap<String, Boolean> = initialPerms
-        val touchedPackages = mutableSetOf<String>()
-        val failingPackages = mutableSetOf<String>()
-
-        override fun refreshStatus() {}
-        override fun requestShizukuPermission() {}
-        override fun launchShizukuManager(): Boolean = true
-        override suspend fun probeCapabilities(): ShizukuCapabilities? = null
-
-        override suspend fun getAppOpsMode(packageName: String): AppOpsMode {
-            touchedPackages.add(packageName)
-            return appOpsModes[packageName] ?: AppOpsMode.DEFAULT
-        }
-
-        override suspend fun setAppOpsMode(packageName: String, mode: AppOpsMode): Boolean {
-            touchedPackages.add(packageName)
-            if (packageName in failingPackages) return false
-            appOpsModes[packageName] = mode
+    private class FakeDndController(
+        var policyGranted: Boolean = true,
+        var currentFilter: Int = AndroidDndVibrationController.FILTER_ALL
+    ) : DndVibrationController {
+        override fun isPolicyAccessGranted(): Boolean = policyGranted
+        override fun getCurrentInterruptionFilter(): Int = currentFilter
+        override fun setInterruptionFilter(filter: Int): Boolean {
+            if (!policyGranted) return false
+            currentFilter = filter
             return true
         }
-
-        override suspend fun getRuntimeNotificationPermission(packageName: String): Boolean? {
-            touchedPackages.add(packageName)
-            return runtimePermissions[packageName]
-        }
-
-        override suspend fun setRuntimeNotificationPermission(
-            packageName: String,
-            grant: Boolean
-        ): Boolean {
-            touchedPackages.add(packageName)
-            if (packageName in failingPackages) return false
-            runtimePermissions[packageName] = grant
-            return true
-        }
-
-        override fun release() {}
     }
 
     private fun createRepository(): SettingsRepository {
@@ -93,28 +53,19 @@ class NotificationControlEngineTest {
     }
 
     @Test
-    fun `preserves original states accurately and never modifies unselected apps`() = runTest {
+    fun `silences only selected packages and restores cleanly without affecting unselected apps`() = runTest {
         val repo = createRepository()
         val selected = setOf(
-            "com.instagram.android",   // originally ALLOW
-            "com.whatsapp",            // originally DEFAULT
-            "com.reddit.frontpage"     // originally already muted (IGNORE) by user
+            "com.instagram.android",
+            "com.whatsapp",
+            "com.reddit.frontpage"
         )
         val unselectedApp = "com.google.android.gm"
         repo.ensureDefaultProfileInitialized(selected)
 
-        val fakeShizuku = FakeShizukuController(
-            initialModes = mutableMapOf(
-                "com.instagram.android" to AppOpsMode.ALLOW,
-                "com.whatsapp" to AppOpsMode.DEFAULT,
-                "com.reddit.frontpage" to AppOpsMode.IGNORE,
-                unselectedApp to AppOpsMode.ALLOW
-            )
-        )
         val engine = NotificationControlEngine(
             repository = repo,
-            shizukuController = fakeShizuku,
-            isFallbackListenerEnabled = { false },
+            isListenerEnabled = { true },
             nowProvider = { 1_000L }
         )
 
@@ -122,153 +73,107 @@ class NotificationControlEngineTest {
         val silenceResult = engine.silenceSelectedPackages()
         assertTrue(silenceResult.isCompleteSuccess)
         assertEquals(3, silenceResult.succeededCount)
-        assertEquals(ControlEngineType.SHIZUKU_APPOPS, silenceResult.engineUsed)
+        assertEquals(ControlEngineType.FALLBACK_LISTENER, silenceResult.engineUsed)
         assertTrue(repo.currentState().isSilenced)
+        assertEquals(selected, repo.currentState().originalStates.keys)
+        assertFalse(unselectedApp in repo.currentState().originalStates.keys)
 
-        // All selected apps are now effectively blocked
-        assertEquals(AppOpsMode.IGNORE, fakeShizuku.appOpsModes["com.instagram.android"])
-        assertEquals(AppOpsMode.IGNORE, fakeShizuku.appOpsModes["com.whatsapp"])
-        assertEquals(AppOpsMode.IGNORE, fakeShizuku.appOpsModes["com.reddit.frontpage"])
-
-        // Unselected app was NEVER touched
-        assertFalse(unselectedApp in fakeShizuku.touchedPackages)
-        assertEquals(AppOpsMode.ALLOW, fakeShizuku.appOpsModes[unselectedApp])
-
-        // 2. Restore original settings
+        // 2. Restore notifications
         val restoreResult = engine.restoreAllNotifications()
         assertTrue(restoreResult.isCompleteSuccess)
         assertFalse(repo.currentState().isSilenced)
         assertTrue(repo.currentState().originalStates.isEmpty())
-
-        // Verify exact restoration: Reddit stays IGNORE because it was muted before!
-        assertEquals(AppOpsMode.ALLOW, fakeShizuku.appOpsModes["com.instagram.android"])
-        assertEquals(AppOpsMode.DEFAULT, fakeShizuku.appOpsModes["com.whatsapp"])
-        assertEquals(AppOpsMode.IGNORE, fakeShizuku.appOpsModes["com.reddit.frontpage"])
-        assertFalse(unselectedApp in fakeShizuku.touchedPackages)
     }
 
     @Test
-    fun `never simulates blocking when neither Shizuku nor fallback listener is ready`() = runTest {
+    fun `mutes vibration via DND when enabled and restores exact prior filter on unmute`() = runTest {
+        val repo = createRepository()
+        repo.ensureDefaultProfileInitialized(setOf("com.instagram.android"))
+        repo.setMuteVibrationWithDnd(true)
+
+        val fakeDnd = FakeDndController(
+            policyGranted = true,
+            currentFilter = AndroidDndVibrationController.FILTER_ALL
+        )
+        val engine = NotificationControlEngine(
+            repository = repo,
+            isListenerEnabled = { true },
+            dndController = fakeDnd
+        )
+
+        engine.silenceSelectedPackages()
+        assertEquals(AndroidDndVibrationController.FILTER_PRIORITY, fakeDnd.currentFilter)
+        assertEquals(AndroidDndVibrationController.FILTER_ALL, repo.currentState().previousInterruptionFilter)
+
+        engine.restoreAllNotifications()
+        assertEquals(AndroidDndVibrationController.FILTER_ALL, fakeDnd.currentFilter)
+        assertNull(repo.currentState().previousInterruptionFilter)
+    }
+
+    @Test
+    fun `never overwrites or disables user manually active DND mode`() = runTest {
+        val repo = createRepository()
+        repo.ensureDefaultProfileInitialized(setOf("com.whatsapp"))
+        repo.setMuteVibrationWithDnd(true)
+
+        val fakeDnd = FakeDndController(
+            policyGranted = true,
+            currentFilter = AndroidDndVibrationController.FILTER_PRIORITY
+        )
+        val engine = NotificationControlEngine(
+            repository = repo,
+            isListenerEnabled = { true },
+            dndController = fakeDnd
+        )
+
+        engine.silenceSelectedPackages()
+        assertNull(repo.currentState().previousInterruptionFilter)
+
+        engine.restoreAllNotifications()
+        // User's manual DND remains untouched
+        assertEquals(AndroidDndVibrationController.FILTER_PRIORITY, fakeDnd.currentFilter)
+    }
+
+    @Test
+    fun `never simulates blocking when Notification Access is not granted`() = runTest {
         val repo = createRepository()
         repo.ensureDefaultProfileInitialized(setOf("com.instagram.android", "com.whatsapp"))
 
-        val fakeShizuku = FakeShizukuController(initialStatus = ShizukuStatus.NotRunning)
         val engine = NotificationControlEngine(
             repository = repo,
-            shizukuController = fakeShizuku,
-            isFallbackListenerEnabled = { false }
+            isListenerEnabled = { false }
         )
 
         val result = engine.toggleBlocking()
         assertTrue(result.isTotalFailure)
         assertEquals(ControlEngineType.NONE, result.engineUsed)
         assertFalse(repo.currentState().isSilenced)
-        assertTrue(fakeShizuku.touchedPackages.isEmpty())
+        assertTrue(repo.currentState().originalStates.isEmpty())
     }
 
     @Test
-    fun `handles partial restore failure by retaining failed snapshots for retry`() = runTest {
-        val repo = createRepository()
-        repo.ensureDefaultProfileInitialized(setOf("com.instagram.android", "com.snapchat.android"))
-
-        val fakeShizuku = FakeShizukuController(
-            initialModes = mutableMapOf(
-                "com.instagram.android" to AppOpsMode.ALLOW,
-                "com.snapchat.android" to AppOpsMode.ALLOW
-            )
-        )
-        val engine = NotificationControlEngine(
-            repository = repo,
-            shizukuController = fakeShizuku,
-            isFallbackListenerEnabled = { false }
-        )
-
-        assertTrue(engine.silenceSelectedPackages().isCompleteSuccess)
-
-        // Simulate Snapchat failing during restore
-        fakeShizuku.failingPackages.add("com.snapchat.android")
-        val partialRestore = engine.restoreAllNotifications()
-
-        assertTrue(partialRestore.isPartialSuccess)
-        assertEquals(1, partialRestore.succeededCount)
-        assertEquals(1, partialRestore.failures.size)
-        // Instagram restored, Snapchat retained in snapshot so state is never lost
-        assertEquals(AppOpsMode.ALLOW, fakeShizuku.appOpsModes["com.instagram.android"])
-        assertTrue(repo.currentState().isSilenced)
-        assertEquals(setOf("com.snapchat.android"), repo.currentState().originalStates.keys)
-
-        // Retry after transient failure clears
-        fakeShizuku.failingPackages.clear()
-        val retryRestore = engine.restoreAllNotifications()
-        assertTrue(retryRestore.isCompleteSuccess)
-        assertFalse(repo.currentState().isSilenced)
-        assertEquals(AppOpsMode.ALLOW, fakeShizuku.appOpsModes["com.snapchat.android"])
-    }
-
-    @Test
-    fun `deselecting an app while silenced immediately restores only that app`() = runTest {
+    fun `editing selection while silenced updates active package set immediately`() = runTest {
         val repo = createRepository()
         repo.ensureDefaultProfileInitialized(setOf("com.instagram.android", "com.whatsapp"))
 
-        val fakeShizuku = FakeShizukuController(
-            initialModes = mutableMapOf(
-                "com.instagram.android" to AppOpsMode.ALLOW,
-                "com.whatsapp" to AppOpsMode.ALLOW,
-                "org.telegram.messenger" to AppOpsMode.DEFAULT
-            )
-        )
         val engine = NotificationControlEngine(
             repository = repo,
-            shizukuController = fakeShizuku,
-            isFallbackListenerEnabled = { false }
+            isListenerEnabled = { true }
         )
 
         engine.silenceSelectedPackages()
-        assertEquals(AppOpsMode.IGNORE, fakeShizuku.appOpsModes["com.instagram.android"])
-        assertEquals(AppOpsMode.IGNORE, fakeShizuku.appOpsModes["com.whatsapp"])
+        assertEquals(
+            setOf("com.instagram.android", "com.whatsapp"),
+            repo.currentState().originalStates.keys
+        )
 
-        // User removes WhatsApp and adds Telegram while blocking is active
         val newSelection = setOf("com.instagram.android", "org.telegram.messenger")
         repo.updateActiveProfilePackages(newSelection)
         engine.syncSelectionChangeWhileSilenced(newSelection)
 
-        assertEquals(AppOpsMode.ALLOW, fakeShizuku.appOpsModes["com.whatsapp"])
-        assertEquals(AppOpsMode.IGNORE, fakeShizuku.appOpsModes["com.instagram.android"])
-        assertEquals(AppOpsMode.IGNORE, fakeShizuku.appOpsModes["org.telegram.messenger"])
-    }
-
-    @Test
-    fun `strict mode revokes and accurately restores runtime POST_NOTIFICATIONS permission`() = runTest {
-        val repo = createRepository()
-        repo.ensureDefaultProfileInitialized(setOf("com.instagram.android", "com.twitter.android"))
-        repo.setStrictPermissionMode(true)
-
-        val fakeShizuku = FakeShizukuController(
-            initialModes = mutableMapOf(
-                "com.instagram.android" to AppOpsMode.ALLOW,
-                "com.twitter.android" to AppOpsMode.ALLOW
-            ),
-            initialPerms = mutableMapOf(
-                "com.instagram.android" to true,
-                "com.twitter.android" to false // already denied before blocking
-            )
-        )
-        val engine = NotificationControlEngine(
-            repository = repo,
-            shizukuController = fakeShizuku,
-            isFallbackListenerEnabled = { false }
-        )
-
-        val silence = engine.silenceSelectedPackages()
-        assertTrue(silence.isCompleteSuccess)
-        assertEquals(false, fakeShizuku.runtimePermissions["com.instagram.android"])
-        assertEquals(false, fakeShizuku.runtimePermissions["com.twitter.android"])
-
-        val restore = engine.restoreAllNotifications()
-        assertTrue(restore.isCompleteSuccess)
-        // Instagram re-granted; X stays denied because it was originally denied!
-        assertEquals(true, fakeShizuku.runtimePermissions["com.instagram.android"])
-        assertEquals(false, fakeShizuku.runtimePermissions["com.twitter.android"])
+        assertTrue(repo.currentState().isSilenced)
+        assertEquals(newSelection, repo.currentState().originalStates.keys)
+        assertFalse("com.whatsapp" in repo.currentState().originalStates.keys)
     }
 
     @Test
@@ -287,16 +192,5 @@ class NotificationControlEngineTest {
             assertTrue("Expected $pkg to be detected as social media", SocialMediaCatalog.isSocialMediaApp(pkg))
         }
         assertFalse(SocialMediaCatalog.isSocialMediaApp("com.android.calculator2"))
-    }
-
-    @Test
-    fun `shizuku command parser and package validator work reliably`() {
-        assertTrue(ShizukuNotificationUserService.isValidPackageName("com.instagram.android"))
-        assertFalse(ShizukuNotificationUserService.isValidPackageName("com.bad;rm -rf /"))
-        assertFalse(ShizukuNotificationUserService.isValidPackageName("../etc/passwd"))
-
-        assertEquals("ignore", ShizukuNotificationUserService.parseAppOpsOutput("Uid mode: ignore\nPOST_NOTIFICATION: ignore; time=+2m"))
-        assertEquals("allow", ShizukuNotificationUserService.parseAppOpsOutput("POST_NOTIFICATION: allow; time=+5m"))
-        assertEquals("default", ShizukuNotificationUserService.parseAppOpsOutput("No operations."))
     }
 }

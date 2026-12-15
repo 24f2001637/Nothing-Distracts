@@ -1,6 +1,6 @@
 {
   "name": "Nothing Distracts",
-  "description": "Minimalist Nothing OS notification blocker with one-tap Glance widgets, Shizuku privileged control, profiles, and focus timers.",
+  "description": "Minimalist offline Nothing OS notification blocker with one-tap Glance widgets, custom profiles, focus timers, and vibration muting.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
