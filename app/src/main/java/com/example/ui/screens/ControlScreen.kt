@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -86,6 +88,7 @@ import com.example.ui.components.NothingStatusDot
 import com.example.ui.components.formatCountdown
 import com.example.ui.theme.NothingRed
 import com.example.viewmodel.MainUiState
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -152,10 +155,24 @@ fun ControlScreen(
         }
     }
 
+    // Auto-dismiss transient status pill after 3.5s so the home canvas stays spotless
+    LaunchedEffect(uiState.transientBanner) {
+        if (!uiState.transientBanner.isNullOrBlank()) {
+            delay(3_500L)
+            onDismissBanner()
+        }
+    }
+
     val startTimerWithOptionalNotification: (Int) -> Unit = { minutes ->
         if (minutes <= 0) {
             onCancelFocusTimer()
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        } else if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
             pendingTimerMinutes = minutes
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {

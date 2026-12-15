@@ -331,13 +331,15 @@ private fun AppSelectionRow(
                     )
                 }
             }
-            Text(
-                text = if (app.isSocialMedia) "Social · ${app.packageName}" else app.packageName,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (app.isSocialMedia) {
+                Text(
+                    text = "Social media",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Spacer(modifier = Modifier.width(10.dp))
         NothingSwitch(
