@@ -17,19 +17,15 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Content-blind Android NotificationListenerService that silences notifications from the user's
- * selected applications using only standard Android APIs.
- *
- * Privacy guarantee:
- * - Strictly inspects ONLY `sbn.packageName` and `sbn.key`.
- * - NEVER reads, logs, stores, or transmits notification titles, text, icons, or extras.
+ * NotificationListenerService that cancels notifications from selected packages.
+ * Only checks packageName and key; never reads notification text or extras.
  */
-class FallbackNotificationBlockerService : NotificationListenerService() {
+class NotificationBlockerService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
-    private var fallbackActive: Boolean = false
+    private var blockingActive: Boolean = false
 
     @Volatile
     private var muteEffectsActive: Boolean = false
@@ -45,16 +41,16 @@ class FallbackNotificationBlockerService : NotificationListenerService() {
         val repository = SettingsRepository.getInstance(applicationContext)
         serviceScope.launch {
             repository.stateFlow.collectLatest { state ->
-                val shouldBlockViaFallback =
-                    state.isSilenced && state.activeEngine == ControlEngineType.FALLBACK_LISTENER
-                val shouldMuteEffects = shouldBlockViaFallback && state.muteVibrationWithDnd
-                fallbackActive = shouldBlockViaFallback
+                val shouldBlock =
+                    state.isSilenced && state.activeEngine == ControlEngineType.NOTIFICATION_LISTENER
+                val shouldMuteEffects = shouldBlock && state.muteVibrationWithDnd
+                blockingActive = shouldBlock
                 muteEffectsActive = shouldMuteEffects
-                silencedPackages = if (shouldBlockViaFallback) state.selectedPackages else emptySet()
+                silencedPackages = if (shouldBlock) state.selectedPackages else emptySet()
 
                 if (isConnected) {
                     applyNotificationEffectsHint(shouldMuteEffects)
-                    if (shouldBlockViaFallback) {
+                    if (shouldBlock) {
                         dismissCurrentNotificationsFor(silencedPackages)
                     }
                 }
@@ -66,7 +62,7 @@ class FallbackNotificationBlockerService : NotificationListenerService() {
         super.onListenerConnected()
         isConnected = true
         applyNotificationEffectsHint(muteEffectsActive)
-        if (fallbackActive && silencedPackages.isNotEmpty()) {
+        if (blockingActive && silencedPackages.isNotEmpty()) {
             dismissCurrentNotificationsFor(silencedPackages)
         }
     }
@@ -78,9 +74,10 @@ class FallbackNotificationBlockerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
-        if (!fallbackActive) return
-        // Inspect ONLY packageName and key; never read notification content
-        if (notification.packageName in silencedPackages) {
+        if (!blockingActive) return
+        val pkg = notification.packageName ?: return
+        if (pkg == packageName) return
+        if (pkg in silencedPackages) {
             try {
                 cancelNotification(notification.key)
             } catch (_: SecurityException) {
@@ -89,10 +86,7 @@ class FallbackNotificationBlockerService : NotificationListenerService() {
         }
     }
 
-    /**
-     * Uses Android's official `requestListenerHints(HINT_HOST_DISABLE_NOTIFICATION_EFFECTS)` API
-     * (API 24+) to ask the OS to suppress notification vibration and sound while leaving calls intact.
-     */
+    // Ask Android to mute notification sound/vibration while leaving calls alone (API 24+).
     private fun applyNotificationEffectsHint(disableEffects: Boolean) {
         try {
             val desiredHints = if (disableEffects) {
@@ -113,7 +107,9 @@ class FallbackNotificationBlockerService : NotificationListenerService() {
         try {
             val active = activeNotifications ?: return
             for (sbn in active) {
-                if (sbn.packageName in packages) {
+                val pkg = sbn.packageName ?: continue
+                if (pkg == packageName) continue
+                if (pkg in packages) {
                     cancelNotification(sbn.key)
                 }
             }
@@ -139,7 +135,7 @@ class FallbackNotificationBlockerService : NotificationListenerService() {
                 context.contentResolver,
                 "enabled_notification_listeners"
             ) ?: return false
-            val componentName = ComponentName(context, FallbackNotificationBlockerService::class.java)
+            val componentName = ComponentName(context, NotificationBlockerService::class.java)
             return flat.contains(componentName.flattenToString()) ||
                 flat.contains(componentName.flattenToShortString())
         }

@@ -333,7 +333,8 @@ fun NothingDistractsRoot(
                             composable(ROUTE_APPS) {
                                 AppsScreen(
                                     uiState = uiState,
-                                    iconLoader = { pkg -> viewModel.getAppIcon(pkg) },
+                                    cachedIconLoader = { pkg -> viewModel.getCachedAppIcon(pkg) },
+                                    asyncIconLoader = { pkg -> viewModel.loadAppIcon(pkg) },
                                     onSearchChange = { viewModel.updateSearchQuery(it) },
                                     onFilterChange = { viewModel.updateAppFilter(it) },
                                     onToggleApp = { viewModel.toggleAppSelection(it) },

@@ -51,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -80,7 +81,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.ControlEngineType
-import com.example.notification.FallbackNotificationBlockerService
+import com.example.notification.NotificationBlockerService
 import com.example.ui.components.NothingDotTab
 import com.example.ui.components.NothingSectionLabel
 import com.example.ui.components.NothingSegmentedCapsule
@@ -125,7 +126,7 @@ fun ControlScreen(
     var pendingTimerMinutes by remember { mutableIntStateOf(0) }
     var showCustomTimerSheet by remember { mutableStateOf(false) }
 
-    // Smooth opening screen reveal choreography matching the native icon splash exit
+    // Fade and scale in controls to match the splash exit transition
     var revealed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         revealed = true
@@ -155,7 +156,7 @@ fun ControlScreen(
         }
     }
 
-    // Auto-dismiss transient status pill after 3.5s so the home canvas stays spotless
+    // Auto-dismiss status pill after 3.5s
     LaunchedEffect(uiState.transientBanner) {
         if (!uiState.transientBanner.isNullOrBlank()) {
             delay(3_500L)
@@ -220,6 +221,7 @@ fun ControlScreen(
 
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.surface)
                         .clickable(role = Role.Button) {
@@ -326,8 +328,9 @@ fun ControlScreen(
                 // Quiet Interactive Count + Profile Line
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onOpenApps)
+                        .clickable(role = Role.Button, onClick = onOpenApps)
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                         .testTag("controlled_count_pill"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -382,15 +385,12 @@ fun ControlScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        IconButton(
-                            onClick = onDismissBanner,
-                            modifier = Modifier.size(30.dp)
-                        ) {
+                        IconButton(onClick = onDismissBanner) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Dismiss",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -399,7 +399,7 @@ fun ControlScreen(
 
             Spacer(modifier = Modifier.height(36.dp))
 
-            // Whisper-Clean Focus Timer Capsule (ALWAYS · 15M · 30M · 1H · CUSTOM)
+            // Focus timer selector (ALWAYS · 15M · 30M · 1H · CUSTOM)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -438,7 +438,7 @@ fun ControlScreen(
                     }
                 )
 
-                // Whisper-Clean Profile Selector
+                // Profile switcher
                 if (uiState.persisted.profiles.size > 1) {
                     Spacer(modifier = Modifier.height(24.dp))
                     NothingSectionLabel(title = stringResource(R.string.label_active_profile))
@@ -469,6 +469,9 @@ fun ControlScreen(
 
     // Custom Focus Timer Bottom Sheet
     if (showCustomTimerSheet) {
+        val initialCustomMins = uiState.activeTimerDurationMinutes
+            ?.takeIf { it > 0 && it !in listOf(15, 30, 60) }
+            ?: 45
         ModalBottomSheet(
             onDismissRequest = { showCustomTimerSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -476,6 +479,7 @@ fun ControlScreen(
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             CustomTimerSheetContent(
+                initialTotalMinutes = initialCustomMins,
                 onStart = { totalMinutes ->
                     showCustomTimerSheet = false
                     startTimerWithOptionalNotification(totalMinutes)
@@ -508,14 +512,14 @@ fun ControlScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Allow Nothing Distracts to silence your chosen apps. Completely offline — your messages are never read.",
+                    text = "Allow Nothing Distracts to silence your chosen apps. Works offline; your messages are never read.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Button(
                     onClick = {
-                        context.startActivity(FallbackNotificationBlockerService.createSettingsIntent())
+                        context.startActivity(NotificationBlockerService.createSettingsIntent())
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = NothingRed,
@@ -549,12 +553,13 @@ fun ControlScreen(
 
 @Composable
 private fun CustomTimerSheetContent(
+    initialTotalMinutes: Int,
     onStart: (totalMinutes: Int) -> Unit,
     onSelectAlways: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    var hours by remember { mutableIntStateOf(0) }
-    var minutes by remember { mutableIntStateOf(45) }
+    var hours by remember(initialTotalMinutes) { mutableIntStateOf((initialTotalMinutes / 60).coerceIn(0, 23)) }
+    var minutes by remember(initialTotalMinutes) { mutableIntStateOf((initialTotalMinutes % 60).coerceIn(0, 59)) }
     val totalMinutes = hours * 60 + minutes
 
     Column(
@@ -639,17 +644,18 @@ private fun CustomTimerSheetContent(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
                         .background(
                             if (isSelected) MaterialTheme.colorScheme.onSurface
                             else MaterialTheme.colorScheme.surfaceVariant
                         )
-                        .clickable {
+                        .clickable(role = Role.Button) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             hours = preset / 60
                             minutes = preset % 60
                         }
-                        .padding(vertical = 10.dp),
+                        .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -706,7 +712,8 @@ private fun DurationStepperColumn(
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .minimumInteractiveComponentSize()
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable(role = Role.Button, onClick = onDecrement)
@@ -729,7 +736,8 @@ private fun DurationStepperColumn(
 
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .minimumInteractiveComponentSize()
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable(role = Role.Button, onClick = onIncrement)

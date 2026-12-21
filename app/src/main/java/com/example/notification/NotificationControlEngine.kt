@@ -10,16 +10,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Core orchestration engine for standard Android Notification Access silencing and optional
- * Do Not Disturb vibration & sound suppression.
- *
- * Strict safety & privacy invariants:
- * 1. Uses only official Android APIs (NotificationListenerService + optional NotificationManager DND) —
- *    zero shell commands, zero root/ADB elevation, zero system-setting tampering.
- * 2. Never simulates success when Notification Access is not granted.
- * 3. Never modifies notification channels, app permissions, or unselected applications.
- * 4. If Do Not Disturb vibration suppression is enabled, snapshots the exact prior interruption filter
- *    and restores it when silencing ends (and never overwrites a user's manually active DND).
+ * Coordinates silencing selected apps via NotificationListenerService and optional
+ * Do Not Disturb vibration muting while preserving the user's previous DND state.
  */
 class NotificationControlEngine(
     private val repository: SettingsRepository,
@@ -31,7 +23,7 @@ class NotificationControlEngine(
 
     fun resolveAvailableEngine(): ControlEngineType {
         return if (isListenerEnabled()) {
-            ControlEngineType.FALLBACK_LISTENER
+            ControlEngineType.NOTIFICATION_LISTENER
         } else {
             ControlEngineType.NONE
         }
@@ -105,7 +97,7 @@ class NotificationControlEngine(
         }
         repository.saveBlockingState(
             isSilenced = true,
-            activeEngine = ControlEngineType.FALLBACK_LISTENER,
+            activeEngine = ControlEngineType.NOTIFICATION_LISTENER,
             originalStates = updatedSnapshots,
             summary = summary
         )
@@ -115,7 +107,7 @@ class NotificationControlEngine(
             totalRequested = targets.size,
             succeededCount = count,
             failures = emptyList(),
-            engineUsed = ControlEngineType.FALLBACK_LISTENER,
+            engineUsed = ControlEngineType.NOTIFICATION_LISTENER,
             summaryMessage = summary
         )
     }
@@ -206,7 +198,7 @@ class NotificationControlEngine(
 
             repository.saveBlockingState(
                 isSilenced = stillSilenced,
-                activeEngine = if (stillSilenced) ControlEngineType.FALLBACK_LISTENER else ControlEngineType.NONE,
+                activeEngine = if (stillSilenced) ControlEngineType.NOTIFICATION_LISTENER else ControlEngineType.NONE,
                 originalStates = updatedSnapshots,
                 summary = summary
             )
@@ -216,7 +208,7 @@ class NotificationControlEngine(
                 totalRequested = removedPackages.size + addedPackages.size,
                 succeededCount = removedPackages.size + addedPackages.size,
                 failures = emptyList(),
-                engineUsed = if (stillSilenced) ControlEngineType.FALLBACK_LISTENER else ControlEngineType.NONE,
+                engineUsed = if (stillSilenced) ControlEngineType.NOTIFICATION_LISTENER else ControlEngineType.NONE,
                 summaryMessage = summary
             )
         }

@@ -1,0 +1,40 @@
+{\rtf1\ansi\ansicpg1252\deff0\nouicompat\deflang1033
+{\fonttbl{\f0\fswiss\fcharset0 Calibri;}{\f1\fswiss\fcharset0 Arial;}}
+{\colortbl ;\red20\green20\blue20;\red90\green90\blue90;\red215\green25\blue33;}
+\paperw12240\paperh15840\margl1440\margr1440\margt1440\margb1440
+\viewkind4\uc1
+
+\pard\sa120\sl276\slmult1\f0\fs36\b\cf1 Privacy Policy - Nothing Distracts\b0\par
+\pard\sa240\sl276\slmult1\fs20\cf2 Effective Date: December 14, 2026\line Developer: Sahil Bind\line Package Name: com.sahilbind.nothingdistracts\line Contact: the.sahilbind@gmail.com\par
+
+\pard\sa140\sl276\slmult1\fs22\cf1 Nothing Distracts is designed to help you focus while keeping your privacy completely under your control. The app works 100% offline on your device and does not collect, store, or share your personal data.\par
+
+\pard\sb160\sa100\sl276\slmult1\fs26\b\cf1 1. Information We Collect\b0\par
+\pard\sa140\sl276\slmult1\fs22\cf1 We do not collect any personal information, device identifiers, usage analytics, crash logs, or notification contents. Nothing Distracts requires no account, no sign-in, and no internet connection.\par
+
+\pard\sb160\sa100\sl276\slmult1\fs26\b\cf1 2. How Your Settings Are Stored\b0\par
+\pard\sa140\sl276\slmult1\fs22\cf1 Only the preferences you choose inside the app (such as selected apps, custom focus profiles, timer settings, and theme choice) are stored locally on your device. Your saved profiles and app states are encrypted on your phone using Android's built-in hardware-backed encryption (Android Keystore). Android cloud backup is disabled so your settings never leave your device.\par
+
+\pard\sb160\sa100\sl276\slmult1\fs26\b\cf1 3. Permissions Used and Why\b0\par
+\pard\sa80\sl276\slmult1\fs22\cf1 Nothing Distracts requests only the permissions needed for its focus features:\par
+\pard\fi-360\li720\sa80\sl276\slmult1\fs22\cf1 \bullet\tab\b Notification Access:\b0  Used only to silence or hide notifications from the apps you choose. The app never reads, logs, saves, or shares the text or contents of your notifications.\par
+\pard\fi-360\li720\sa80\sl276\slmult1\fs22\cf1 \bullet\tab\b Do Not Disturb Access (Optional):\b0  Used only if you turn on "Stop vibration" to mute incoming alert vibrations while a focus session is active. Your previous Do Not Disturb setting is automatically restored when you turn blocking off.\par
+\pard\fi-360\li720\sa80\sl276\slmult1\fs22\cf1 \bullet\tab\b Post Notifications (Optional):\b0  Used only to let you know when a Focus Timer finishes.\par
+\pard\fi-360\li720\sa80\sl276\slmult1\fs22\cf1 \bullet\tab\b Installed Apps List:\b0  Used locally on your phone so you can pick which launcher apps to mute. This list is never transmitted anywhere.\par
+\pard\fi-360\li720\sa140\sl276\slmult1\fs22\cf1 \bullet\tab\b No Internet Permission:\b0  Nothing Distracts does not request internet access and cannot send data to any server.\par
+
+\pard\sb160\sa100\sl276\slmult1\fs26\b\cf1 4. Third-Party Services\b0\par
+\pard\sa140\sl276\slmult1\fs22\cf1 Nothing Distracts does not include advertisements, analytics trackers, third-party SDKs, or cloud services. No data is shared with any third party.\par
+
+\pard\sb160\sa100\sl276\slmult1\fs26\b\cf1 5. Children's Privacy\b0\par
+\pard\sa140\sl276\slmult1\fs22\cf1 Because Nothing Distracts operates entirely offline and collects zero data from anyone, it does not knowingly collect personal information from children.\par
+
+\pard\sb160\sa100\sl276\slmult1\fs26\b\cf1 6. Your Control and Data Deletion\b0\par
+\pard\sa140\sl276\slmult1\fs22\cf1 You stay in complete control at all times. You can revoke any permission in Android Settings whenever you like. Clearing the app's storage or uninstalling Nothing Distracts permanently deletes all locally saved preferences and its device encryption key.\par
+
+\pard\sb160\sa100\sl276\slmult1\fs26\b\cf1 7. Changes to This Privacy Policy\b0\par
+\pard\sa140\sl276\slmult1\fs22\cf1 If this Privacy Policy is updated in the future, the revised version will be published with an updated effective date.\par
+
+\pard\sb160\sa100\sl276\slmult1\fs26\b\cf1 8. Contact\b0\par
+\pard\sa120\sl276\slmult1\fs22\cf1 If you have any questions about this Privacy Policy, you can contact the developer:\line\b Developer:\b0  Sahil Bind\line\b Email:\b0  the.sahilbind@gmail.com\par
+}

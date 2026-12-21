@@ -43,9 +43,9 @@
             </intent-filter>
         </activity>
 
-        <!-- Content-blind NotificationListenerService: inspects only package name & key, never message text -->
+        <!-- Notification listener inspects only package name and key -->
         <service
-            android:name=".notification.FallbackNotificationBlockerService"
+            android:name=".notification.NotificationBlockerService"
             android:exported="true"
             android:label="@string/notification_listener_label"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

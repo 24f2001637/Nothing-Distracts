@@ -46,9 +46,13 @@ class SettingsRepository(
         val theme = prefs[KEY_THEME_PREF]
             ?.let { raw -> ThemePreference.entries.firstOrNull { it.name == raw } }
             ?: ThemePreference.DARK
-        val engine = prefs[KEY_ACTIVE_ENGINE]
-            ?.let { raw -> ControlEngineType.entries.firstOrNull { it.name == raw } }
-            ?: ControlEngineType.NONE
+        val engine = prefs[KEY_ACTIVE_ENGINE]?.let { raw ->
+            if (raw == "FALLBACK_LISTENER") {
+                ControlEngineType.NOTIFICATION_LISTENER
+            } else {
+                ControlEngineType.entries.firstOrNull { it.name == raw }
+            }
+        } ?: ControlEngineType.NONE
         val timerEnd = prefs[KEY_FOCUS_TIMER_END]?.takeIf { it > 0L }
         val timerMins = prefs[KEY_FOCUS_TIMER_MINUTES]?.takeIf { it > 0 }
         val prevFilter = prefs[KEY_PREVIOUS_INTERRUPTION_FILTER]?.takeIf { it > 0 }
@@ -104,6 +108,24 @@ class SettingsRepository(
                     prefs[KEY_ACTIVE_PROFILE_ID] = PersistedAppState.BUILTIN_SOCIAL_PROFILE_ID
                 }
                 prefs[KEY_SOCIAL_INITIALIZED] = true
+            }
+        }
+    }
+
+    /**
+     * Upgrades any pre-encryption plaintext JSON entries in DataStore to AES-256-GCM envelopes
+     * when hardware-backed encryption is active.
+     */
+    suspend fun migrateLegacyPlaintextIfNeeded() {
+        if (!storageCipher.isEncryptionActive) return
+        dataStore.edit { prefs ->
+            val rawProfiles = prefs[KEY_PROFILES_JSON]
+            if (rawProfiles != null && !rawProfiles.startsWith(AndroidKeystoreCipher.ENVELOPE_PREFIX)) {
+                prefs[KEY_PROFILES_JSON] = storageCipher.encrypt(rawProfiles)
+            }
+            val rawSnapshots = prefs[KEY_ORIGINAL_STATES_JSON]
+            if (rawSnapshots != null && !rawSnapshots.startsWith(AndroidKeystoreCipher.ENVELOPE_PREFIX)) {
+                prefs[KEY_ORIGINAL_STATES_JSON] = storageCipher.encrypt(rawSnapshots)
             }
         }
     }
@@ -290,14 +312,18 @@ class SettingsRepository(
                                 if (pkg.isNotBlank()) pkgs.add(pkg)
                             }
                         }
-                        add(
-                            NotificationProfile(
-                                id = obj.getString("id"),
-                                name = obj.getString("name"),
-                                packageNames = pkgs,
-                                isBuiltIn = obj.optBoolean("isBuiltIn", false)
+                        val id = obj.optString("id")
+                        val name = obj.optString("name")
+                        if (id.isNotBlank() && name.isNotBlank()) {
+                            add(
+                                NotificationProfile(
+                                    id = id,
+                                    name = name,
+                                    packageNames = pkgs,
+                                    isBuiltIn = obj.optBoolean("isBuiltIn", false)
+                                )
                             )
-                        )
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -327,11 +353,13 @@ class SettingsRepository(
                 val map = LinkedHashMap<String, OriginalAppNotificationState>()
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
-                    val pkg = obj.getString("packageName")
-                    map[pkg] = OriginalAppNotificationState(
-                        packageName = pkg,
-                        capturedAtEpochMs = obj.optLong("capturedAt", 0L)
-                    )
+                    val pkg = obj.optString("packageName")
+                    if (pkg.isNotBlank()) {
+                        map[pkg] = OriginalAppNotificationState(
+                            packageName = pkg,
+                            capturedAtEpochMs = obj.optLong("capturedAt", 0L)
+                        )
+                    }
                 }
                 map
             } catch (_: Exception) {

@@ -10,10 +10,7 @@ import com.example.model.InstalledAppInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Discovers user-launchable installed apps using Android's Play-compliant `<queries>` MAIN/LAUNCHER
- * intent filter — requires ZERO `QUERY_ALL_PACKAGES` permission.
- */
+/** Loads launchable apps via MAIN/LAUNCHER intent queries (no QUERY_ALL_PACKAGES needed). */
 class InstalledAppsProvider(private val context: Context) {
 
     suspend fun loadInstalledApps(): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
@@ -73,4 +70,27 @@ class InstalledAppsProvider(private val context: Context) {
             null
         }
     }
+
+    suspend fun loadAppIconBitmap(packageName: String, maxSizePx: Int = 96): android.graphics.Bitmap? =
+        withContext(Dispatchers.IO) {
+            val drawable = loadAppIcon(packageName) ?: return@withContext null
+            try {
+                if (drawable is android.graphics.drawable.BitmapDrawable &&
+                    drawable.bitmap != null &&
+                    !drawable.bitmap.isRecycled
+                ) {
+                    drawable.bitmap
+                } else {
+                    val w = drawable.intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(maxSizePx) ?: maxSizePx
+                    val h = drawable.intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(maxSizePx) ?: maxSizePx
+                    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(bmp)
+                    drawable.setBounds(0, 0, w, h)
+                    drawable.draw(canvas)
+                    bmp
+                }
+            } catch (_: Throwable) {
+                null
+            }
+        }
 }

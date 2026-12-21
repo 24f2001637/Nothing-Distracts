@@ -1,9 +1,5 @@
 package com.example.ui.components
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Drawable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,10 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.NothingRed
 
-/**
- * Sleek borderless matte Nothing OS container surface (relying on clean tonal contrast
- * instead of noisy outlines, matching official Nothing OS apps).
- */
+/** Rounded tonal card container with no outer border. */
 @Composable
 fun NothingSurfaceGroup(
     modifier: Modifier = Modifier,
@@ -109,9 +101,7 @@ fun NothingStatusDot(
     )
 }
 
-/**
- * Clean Nothing OS minimal text tab with a subtle active dot underneath (zero cluttered borders).
- */
+/** Text tab with a small dot indicator when selected. */
 @Composable
 fun NothingDotTab(
     label: String,
@@ -161,9 +151,7 @@ fun NothingDotTab(
     }
 }
 
-/**
- * Official Nothing OS segmented pill selector inside a single smooth matte capsule track.
- */
+/** Segmented pill selector inside a single rounded track. */
 @Composable
 fun <T> NothingSegmentedCapsule(
     options: List<Pair<T, String>>,
@@ -258,9 +246,7 @@ fun NothingSectionLabel(
     }
 }
 
-/**
- * Sleek custom Nothing OS hardware-style toggle switch (replaces bulky default Material Switch).
- */
+/** Custom pill toggle switch with haptic feedback. */
 @Composable
 fun NothingSwitch(
     checked: Boolean,
@@ -330,14 +316,11 @@ fun NothingSwitch(
 
 @Composable
 fun InstalledAppIcon(
-    drawable: Drawable?,
+    bitmap: ImageBitmap?,
     label: String,
     modifier: Modifier = Modifier,
     size: Dp = 40.dp
 ) {
-    val bitmap: ImageBitmap? = remember(drawable) {
-        drawable?.toSafeImageBitmap(96)
-    }
     Box(
         modifier = modifier
             .size(size)
@@ -362,24 +345,6 @@ fun InstalledAppIcon(
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
-    }
-}
-
-private fun Drawable.toSafeImageBitmap(maxSizePx: Int): ImageBitmap? {
-    return try {
-        if (this is BitmapDrawable && bitmap != null && !bitmap.isRecycled) {
-            bitmap.asImageBitmap()
-        } else {
-            val w = intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(maxSizePx) ?: maxSizePx
-            val h = intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(maxSizePx) ?: maxSizePx
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            setBounds(0, 0, w, h)
-            draw(canvas)
-            bmp.asImageBitmap()
-        }
-    } catch (_: Exception) {
-        null
     }
 }
 

@@ -1,7 +1,7 @@
 package com.example.model
 
 enum class ControlEngineType {
-    FALLBACK_LISTENER,
+    NOTIFICATION_LISTENER,
     NONE
 }
 
@@ -25,10 +25,7 @@ data class NotificationProfile(
     val isBuiltIn: Boolean = false
 )
 
-/**
- * Snapshot of a controlled package while Nothing Distracts is actively silencing notifications.
- * Guarantees unselected packages are never modified and exact silence scope is tracked.
- */
+/** Tracks packages currently silenced so unselected apps are never touched. */
 data class OriginalAppNotificationState(
     val packageName: String,
     val capturedAtEpochMs: Long = 0L

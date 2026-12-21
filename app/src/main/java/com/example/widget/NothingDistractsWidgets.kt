@@ -68,10 +68,7 @@ private val WIDGET_KEY_SYNC_TICK = longPreferencesKey("widget_sync_tick")
 private val WidgetObsidianBg = Color(0xFF161618)
 private val WidgetNothingRedBg = Color(0xFFD71920)
 
-/**
- * Single-tap background ActionCallback: toggles notification silencing directly from either
- * the 1x1 or 2x2 home screen widget WITHOUT opening the application.
- */
+/** Toggles silencing in the background when a widget is tapped. */
 class ToggleNotificationsActionCallback : ActionCallback {
     override suspend fun onAction(
         context: Context,
@@ -99,11 +96,7 @@ class ToggleNotificationsActionCallback : ActionCallback {
     }
 }
 
-/**
- * Synchronizes Glance's per-widget Preferences state AND triggers an immediate RemoteViews
- * push for every placed 1x1 and 2x2 widget so background colors, icons, and counts always
- * flip instantaneously whether toggled from the widget or inside the app.
- */
+/** Updates widget state preferences and pushes RemoteViews updates for all placed widgets. */
 object WidgetUpdater {
     suspend fun updateAllWidgets(context: Context) {
         try {
@@ -147,12 +140,7 @@ object WidgetUpdater {
     }
 }
 
-/**
- * Responsive 1x1 Nothing OS Hardware Toggle Widget.
- * - Live reactive state via SettingsRepository Flow + Glance Preferences sync tick
- * - Guaranteed instant color flip between Matte Obsidian (#161618) and Nothing Red (#D71920)
- * - 16-dot Nothing OS radial LED ring framing a crisp monochrome bell / crossed-out bell
- */
+/** 1x1 home screen toggle widget. */
 class NothingDistractsSmallWidget : GlanceAppWidget() {
 
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
@@ -201,7 +189,7 @@ class NothingDistractsSmallWidget : GlanceAppWidget() {
                 .clickable(actionRunCallback<ToggleNotificationsActionCallback>()),
             contentAlignment = Alignment.Center
         ) {
-            // Explicit Image layer guarantees launcher RemoteViews repaints background + machined rim
+            // Draw background drawable explicitly so launchers always repaint the state color
             Image(
                 provider = ImageProvider(bgRes),
                 contentDescription = null,
@@ -209,7 +197,7 @@ class NothingDistractsSmallWidget : GlanceAppWidget() {
                 modifier = GlanceModifier.fillMaxSize()
             )
 
-            // Signature Nothing OS 16-dot radial LED ring
+            // Outer 16-dot ring
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
@@ -240,13 +228,7 @@ class NothingDistractsSmallWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = NothingDistractsSmallWidget()
 }
 
-/**
- * Responsive 2x2 Nothing OS Status & Toggle Widget.
- * - Guaranteed instant color flip between Matte Obsidian (#161618) and Nothing Red (#D71920)
- * - Circular hardware icon badge, bold controlled app counter, horizontal dot-matrix divider,
- *   and clear status/profile footer
- * - Single-tap anywhere toggles immediately without opening the app; tapping footer opens app
- */
+/** 2x2 home screen status and toggle widget. Tapping the profile name opens the app. */
 class NothingDistractsLargeWidget : GlanceAppWidget() {
 
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
@@ -305,7 +287,7 @@ class NothingDistractsLargeWidget : GlanceAppWidget() {
                 .background(ColorProvider(bgColor))
                 .clickable(actionRunCallback<ToggleNotificationsActionCallback>())
         ) {
-            // Explicit Image layer guarantees launcher RemoteViews repaints background + machined rim
+            // Draw background drawable explicitly so launchers always repaint the state color
             Image(
                 provider = ImageProvider(bgRes),
                 contentDescription = null,
@@ -368,7 +350,7 @@ class NothingDistractsLargeWidget : GlanceAppWidget() {
 
                 Spacer(modifier = GlanceModifier.defaultWeight())
 
-                // Signature Nothing OS Horizontal Dot-Matrix Divider
+                // Dot divider
                 Image(
                     provider = ImageProvider(R.drawable.ic_widget_dot_divider),
                     contentDescription = null,
@@ -396,16 +378,21 @@ class NothingDistractsLargeWidget : GlanceAppWidget() {
                 Spacer(modifier = GlanceModifier.height(2.dp))
 
                 // Profile Footer (tapping footer opens app to edit selection)
-                Text(
-                    text = profileName,
-                    style = TextStyle(
-                        color = secondaryInk,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace
-                    ),
-                    maxLines = 1,
-                    modifier = GlanceModifier.clickable(actionStartActivity(openAppIntent))
-                )
+                Box(
+                    modifier = GlanceModifier
+                        .clickable(actionStartActivity(openAppIntent))
+                        .padding(top = 4.dp, bottom = 2.dp, end = 12.dp)
+                ) {
+                    Text(
+                        text = profileName,
+                        style = TextStyle(
+                            color = secondaryInk,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        ),
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

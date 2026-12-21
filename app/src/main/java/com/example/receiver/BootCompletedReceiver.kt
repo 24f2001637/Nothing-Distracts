@@ -32,7 +32,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 if (state.isSilenced && timerEnd != null) {
                     val remainingMs = timerEnd - System.currentTimeMillis()
                     if (remainingMs <= 0L) {
-                        // Timer expired while device was off — attempt immediate restoration
+                        // Timer expired while device was off, restore now
                         app.controlEngine.restoreAllNotifications()
                         app.settingsRepository.setFocusTimerEnd(null)
                     } else {

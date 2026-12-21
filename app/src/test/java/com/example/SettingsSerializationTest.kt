@@ -123,4 +123,31 @@ class SettingsSerializationTest {
         val tampered = encrypted.dropLast(2) + "AA"
         assertNull(cipher.decrypt(tampered))
     }
+
+    @Test
+    fun `legacy plaintext preferences migrate to encrypted envelopes and blank entries are ignored`() = runTest {
+        val file = File(tempFolder.newFolder(), "legacy_prefs.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            produceFile = { file }
+        )
+        // Write plaintext using pass-through repo first
+        val legacyRepo = SettingsRepository(dataStore)
+        legacyRepo.ensureDefaultProfileInitialized(setOf("com.whatsapp"))
+
+        // Re-open with AES-256-GCM cipher and trigger migration
+        val cipher = JvmAesGcmTestCipher()
+        val encryptedRepo = SettingsRepository(dataStore, storageCipher = cipher)
+        encryptedRepo.migrateLegacyPlaintextIfNeeded()
+
+        val state = encryptedRepo.currentState()
+        assertEquals(1, state.profiles.size)
+        assertEquals(setOf("com.whatsapp"), state.selectedPackages)
+
+        // Blank id/packageName entries are safely discarded
+        val badProfiles = SettingsRepository.deserializeProfiles("""[{"id":"","name":"Bad","packages":[]}]""")
+        assertTrue(badProfiles.isEmpty())
+        val badSnapshots = SettingsRepository.deserializeOriginalStates("""[{"packageName":"","capturedAt":1}]""")
+        assertTrue(badSnapshots.isEmpty())
+    }
 }

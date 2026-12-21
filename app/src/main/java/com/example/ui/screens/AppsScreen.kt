@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.graphics.drawable.Drawable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +20,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
@@ -29,14 +30,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -52,7 +60,8 @@ import com.example.viewmodel.MainUiState
 @Composable
 fun AppsScreen(
     uiState: MainUiState,
-    iconLoader: (String) -> Drawable?,
+    cachedIconLoader: (String) -> ImageBitmap?,
+    asyncIconLoader: suspend (String) -> ImageBitmap?,
     onSearchChange: (String) -> Unit,
     onFilterChange: (AppListFilter) -> Unit,
     onToggleApp: (String) -> Unit,
@@ -61,9 +70,29 @@ fun AppsScreen(
     onClearSelection: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val focusManager = LocalFocusManager.current
     val selectedPackages = uiState.persisted.selectedPackages
     val socialCount = remember(uiState.installedApps) {
         uiState.installedApps.count { it.isSocialMedia }
+    }
+    val filteredApps = remember(
+        uiState.installedApps,
+        uiState.searchQuery,
+        uiState.appFilter,
+        selectedPackages
+    ) {
+        val query = uiState.searchQuery.trim().lowercase()
+        uiState.installedApps.filter { app ->
+            val matchesFilter = when (uiState.appFilter) {
+                AppListFilter.ALL -> true
+                AppListFilter.SOCIAL -> app.isSocialMedia
+                AppListFilter.SELECTED -> app.packageName in selectedPackages
+            }
+            val matchesQuery = query.isEmpty() ||
+                app.label.lowercase().contains(query) ||
+                app.packageName.lowercase().contains(query)
+            matchesFilter && matchesQuery
+        }
     }
 
     Box(
@@ -131,6 +160,8 @@ fun AppsScreen(
                         value = uiState.searchQuery,
                         onValueChange = onSearchChange,
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             color = MaterialTheme.colorScheme.onSurface
                         ),
@@ -141,15 +172,12 @@ fun AppsScreen(
                     )
                 }
                 if (uiState.searchQuery.isNotEmpty()) {
-                    IconButton(
-                        onClick = { onSearchChange("") },
-                        modifier = Modifier.size(32.dp)
-                    ) {
+                    IconButton(onClick = { onSearchChange("") }) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Clear search",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -189,43 +217,58 @@ fun AppsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text(
-                        text = "SELECT ALL",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onSelectAllVisible)
-                            .padding(vertical = 6.dp)
-                            .testTag("batch_select_all")
-                    )
-                    Text(
-                        text = "SOCIAL ONLY",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button, onClick = onSelectAllVisible)
+                            .padding(horizontal = 6.dp, vertical = 10.dp)
+                            .testTag("batch_select_all"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "SELECT ALL",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onSelectSocialOnly)
-                            .padding(vertical = 6.dp)
-                            .testTag("batch_select_social")
-                    )
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button, onClick = onSelectSocialOnly)
+                            .padding(horizontal = 6.dp, vertical = 10.dp)
+                            .testTag("batch_select_social"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "SOCIAL ONLY",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
-                Text(
-                    text = "CLEAR",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NothingRed,
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onClearSelection)
-                        .padding(vertical = 6.dp)
-                        .testTag("batch_clear_all")
-                )
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClick = onClearSelection)
+                        .padding(horizontal = 6.dp, vertical = 10.dp)
+                        .testTag("batch_clear_all"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "CLEAR",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NothingRed
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -242,7 +285,7 @@ fun AppsScreen(
                         modifier = Modifier.size(28.dp)
                     )
                 }
-            } else if (uiState.filteredApps.isEmpty()) {
+            } else if (filteredApps.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -262,18 +305,26 @@ fun AppsScreen(
                     contentPadding = PaddingValues(vertical = 6.dp)
                 ) {
                     itemsIndexed(
-                        items = uiState.filteredApps,
+                        items = filteredApps,
                         key = { _, app -> app.packageName }
                     ) { index, app ->
                         val isSelected = app.packageName in selectedPackages
+                        val iconBitmap by produceState(
+                            initialValue = cachedIconLoader(app.packageName),
+                            key1 = app.packageName
+                        ) {
+                            if (value == null) {
+                                value = asyncIconLoader(app.packageName)
+                            }
+                        }
                         AppSelectionRow(
                             app = app,
                             isSelected = isSelected,
                             isSilencedActive = uiState.persisted.isSilenced,
-                            iconDrawable = remember(app.packageName) { iconLoader(app.packageName) },
+                            iconBitmap = iconBitmap,
                             onToggle = { onToggleApp(app.packageName) }
                         )
-                        if (index < uiState.filteredApps.lastIndex) {
+                        if (index < filteredApps.lastIndex) {
                             NothingHairlineDivider(
                                 modifier = Modifier.padding(start = 70.dp, end = 18.dp)
                             )
@@ -292,7 +343,7 @@ private fun AppSelectionRow(
     app: InstalledAppInfo,
     isSelected: Boolean,
     isSilencedActive: Boolean,
-    iconDrawable: Drawable?,
+    iconBitmap: ImageBitmap?,
     onToggle: () -> Unit
 ) {
     Row(
@@ -304,7 +355,7 @@ private fun AppSelectionRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         InstalledAppIcon(
-            drawable = iconDrawable,
+            bitmap = iconBitmap,
             label = app.label,
             size = 40.dp
         )

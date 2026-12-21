@@ -1,7 +1,9 @@
 package com.example.viewmodel
 
 import android.app.Application
-import android.graphics.drawable.Drawable
+import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.NothingDistractsApp
@@ -10,7 +12,7 @@ import com.example.model.ControlEngineType
 import com.example.model.InstalledAppInfo
 import com.example.model.PersistedAppState
 import com.example.model.ThemePreference
-import com.example.notification.FallbackNotificationBlockerService
+import com.example.notification.NotificationBlockerService
 import com.example.widget.WidgetUpdater
 import com.example.worker.FocusTimerScheduler
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +50,7 @@ data class MainUiState(
     val activeEnginePreview: ControlEngineType
         get() = when {
             persisted.isSilenced && persisted.activeEngine != ControlEngineType.NONE -> persisted.activeEngine
-            listenerEnabled -> ControlEngineType.FALLBACK_LISTENER
+            listenerEnabled -> ControlEngineType.NOTIFICATION_LISTENER
             else -> ControlEngineType.NONE
         }
 
@@ -100,7 +102,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingTimerMinutesAfterPermission: Int? = null
     private var pendingEnableDndMuteAfterPermission: Boolean = false
 
-    private val iconCache = HashMap<String, Drawable?>()
+    private val iconCache = LruCache<String, ImageBitmap>(120)
+
+    @Volatile
+    private var latestPersisted: PersistedAppState = PersistedAppState()
 
     val uiState: StateFlow<MainUiState> = combine(
         repository.stateFlow,
@@ -140,13 +145,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
+        viewModelScope.launch {
+            repository.stateFlow.collect { state ->
+                latestPersisted = state
+            }
+        }
         refreshPermissionsAndEngines()
         loadInstalledApps()
         startFocusCountdownTicker()
     }
 
     fun refreshPermissionsAndEngines() {
-        val listenerNowEnabled = FallbackNotificationBlockerService.isEnabled(app)
+        val listenerNowEnabled = NotificationBlockerService.isEnabled(app)
         listenerEnabledFlow.value = listenerNowEnabled
         val dndNowGranted = dndController.isPolicyAccessGranted()
         dndAccessGrantedFlow.value = dndNowGranted
@@ -169,12 +179,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pendingSilenceAfterPermission = false
                 toggleMasterSilence()
             }
+        } else if (latestPersisted.isSilenced) {
+            // If Notification Access was revoked in Android Settings while silenced,
+            // pause silencing honestly and restore any managed Do Not Disturb state.
+            viewModelScope.launch {
+                val current = repository.currentState()
+                if (current.isSilenced) {
+                    withContext(Dispatchers.IO) {
+                        controlEngine.restoreAllNotifications()
+                    }
+                    FocusTimerScheduler.cancel(app)
+                    repository.setFocusTimerEnd(null)
+                    activeTimerMinutesFlow.value = null
+                    focusRemainingSecFlow.value = 0L
+                    transientBannerFlow.value = "Notification access turned off. Silencing paused."
+                    WidgetUpdater.updateAllWidgets(app)
+                }
+            }
         }
     }
 
     fun loadInstalledApps() {
         viewModelScope.launch {
             isLoadingAppsFlow.value = true
+            repository.migrateLegacyPlaintextIfNeeded()
             val apps = appsProvider.loadInstalledApps()
             installedAppsFlow.value = apps
             val detectedSocial = apps.filter { it.isSocialMedia }.map { it.packageName }.toSet()
@@ -186,7 +214,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val current = repository.currentState()
             if (!current.onboardingCompleted) {
                 repository.setOnboardingCompleted(true)
-                val listenerEnabled = FallbackNotificationBlockerService.isEnabled(app)
+                val listenerEnabled = NotificationBlockerService.isEnabled(app)
                 listenerEnabledFlow.value = listenerEnabled
                 if (!listenerEnabled) {
                     showPermissionPromptFlow.value = true
@@ -195,10 +223,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun getAppIcon(packageName: String): Drawable? {
-        return synchronized(iconCache) {
-            iconCache.getOrPut(packageName) { appsProvider.loadAppIcon(packageName) }
+    fun getCachedAppIcon(packageName: String): ImageBitmap? {
+        return synchronized(iconCache) { iconCache.get(packageName) }
+    }
+
+    suspend fun loadAppIcon(packageName: String): ImageBitmap? {
+        synchronized(iconCache) {
+            iconCache.get(packageName)?.let { return it }
         }
+        val bitmap = appsProvider.loadAppIconBitmap(packageName)?.asImageBitmap()
+        if (bitmap != null) {
+            synchronized(iconCache) {
+                iconCache.put(packageName, bitmap)
+            }
+        }
+        return bitmap
     }
 
     /**
@@ -217,7 +256,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                val listenerEnabled = FallbackNotificationBlockerService.isEnabled(app)
+                val listenerEnabled = NotificationBlockerService.isEnabled(app)
                 listenerEnabledFlow.value = listenerEnabled
                 if (!listenerEnabled) {
                     pendingSilenceAfterPermission = true
@@ -286,7 +325,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (!current.isSilenced) {
-                val listenerEnabled = FallbackNotificationBlockerService.isEnabled(app)
+                val listenerEnabled = NotificationBlockerService.isEnabled(app)
                 listenerEnabledFlow.value = listenerEnabled
                 if (!listenerEnabled) {
                     pendingTimerMinutesAfterPermission = minutes
@@ -409,7 +448,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun createProfile(name: String, copyCurrentSelection: Boolean) {
-        val trimmed = name.trim()
+        val trimmed = name.trim().take(28)
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
             val currentSelection = if (copyCurrentSelection) {
@@ -419,7 +458,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             repository.createProfile(trimmed, currentSelection)
             if (repository.currentState().isSilenced) {
-                controlEngine.syncSelectionChangeWhileSilenced(currentSelection)
+                withContext(Dispatchers.IO) {
+                    controlEngine.syncSelectionChangeWhileSilenced(currentSelection)
+                }
             }
             transientBannerFlow.value = "Created \"$trimmed\"."
             WidgetUpdater.updateAllWidgets(app)
@@ -450,10 +491,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteProfile(profileId: String) {
         viewModelScope.launch {
+            val deletedName = repository.currentState().profiles
+                .firstOrNull { it.id == profileId }?.name
             repository.deleteProfile(profileId)
             val newState = repository.currentState()
             if (newState.isSilenced) {
-                controlEngine.syncSelectionChangeWhileSilenced(newState.selectedPackages)
+                withContext(Dispatchers.IO) {
+                    controlEngine.syncSelectionChangeWhileSilenced(newState.selectedPackages)
+                }
+            }
+            if (deletedName != null) {
+                transientBannerFlow.value = "Deleted \"$deletedName\"."
             }
             WidgetUpdater.updateAllWidgets(app)
         }
@@ -495,12 +543,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startFocusCountdownTicker() {
         viewModelScope.launch {
             while (isActive) {
-                val state = repository.currentState()
+                val state = latestPersisted
                 val endMs = state.focusTimerEndEpochMs
                 if (state.isSilenced && endMs != null) {
-                    val remaining = ((endMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
-                    focusRemainingSecFlow.value = remaining
-                    if (remaining == 0L) {
+                    val diffMs = endMs - System.currentTimeMillis()
+                    if (diffMs <= 0L) {
+                        focusRemainingSecFlow.value = 0L
                         val res = withContext(Dispatchers.IO) {
                             controlEngine.restoreAllNotifications()
                         }
@@ -510,6 +558,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         lastBatchFlow.value = res
                         transientBannerFlow.value = "Focus timer ended. Notifications restored."
                         WidgetUpdater.updateAllWidgets(app)
+                    } else {
+                        focusRemainingSecFlow.value = (diffMs + 999L) / 1000L
                     }
                 } else {
                     focusRemainingSecFlow.value = 0L

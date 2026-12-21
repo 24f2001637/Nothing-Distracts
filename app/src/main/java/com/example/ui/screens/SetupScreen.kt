@@ -4,8 +4,10 @@ import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,6 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +78,7 @@ import com.example.R
 import com.example.data.SettingsRepository
 import com.example.model.ThemePreference
 import com.example.notification.AndroidDndVibrationController
-import com.example.notification.FallbackNotificationBlockerService
+import com.example.notification.NotificationBlockerService
 import com.example.ui.components.NothingHairlineDivider
 import com.example.ui.components.NothingSectionLabel
 import com.example.ui.components.NothingSegmentedCapsule
@@ -164,7 +167,7 @@ fun SetupScreen(
                 color = MaterialTheme.colorScheme.onBackground
             )
 
-            // 1. Core Controls — Self-contained, zero external setup
+            // General settings
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 NothingSectionLabel(title = "GENERAL")
 
@@ -177,21 +180,25 @@ fun SetupScreen(
                         trailingLabel = if (uiState.isAnyEngineReady) "ON" else "ALLOW",
                         trailingAccent = !uiState.isAnyEngineReady,
                         onClick = {
-                            context.startActivity(FallbackNotificationBlockerService.createSettingsIntent())
+                            context.startActivity(NotificationBlockerService.createSettingsIntent())
                         },
                         modifier = Modifier.testTag("open_listener_settings_button")
                     )
 
                     NothingHairlineDivider(modifier = Modifier.padding(start = 54.dp, end = 20.dp))
 
-                    val vibrationMuteActive = uiState.persisted.muteVibrationWithDnd && uiState.dndAccessGranted
+                    val vibrationMuteActive = uiState.persisted.muteVibrationWithDnd
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(role = Role.Switch) {
-                                val needsDndSettings = onToggleMuteVibration(!vibrationMuteActive)
-                                if (needsDndSettings) {
+                                if (vibrationMuteActive && !uiState.dndAccessGranted) {
                                     context.startActivity(AndroidDndVibrationController.createPolicySettingsIntent())
+                                } else {
+                                    val needsDndSettings = onToggleMuteVibration(!vibrationMuteActive)
+                                    if (needsDndSettings) {
+                                        context.startActivity(AndroidDndVibrationController.createPolicySettingsIntent())
+                                    }
                                 }
                             }
                             .padding(horizontal = 18.dp, vertical = 14.dp)
@@ -212,10 +219,10 @@ fun SetupScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (vibrationMuteActive) {
-                                    "Mutes buzz & sound via Do Not Disturb"
-                                } else {
-                                    "Also stop buzzes while silenced"
+                                text = when {
+                                    vibrationMuteActive && uiState.dndAccessGranted -> "Mutes buzz & sound via Do Not Disturb"
+                                    vibrationMuteActive -> "Stops alert buzzes • tap to add Do Not Disturb"
+                                    else -> "Also stop buzzes while silenced"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -234,10 +241,18 @@ fun SetupScreen(
                     }
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val openTimerAlertsAction: () -> Unit = {
+                            if (!timerAlertsGranted) {
+                                postNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                openAppNotificationSettings(context)
+                            }
+                        }
                         NothingHairlineDivider(modifier = Modifier.padding(start = 54.dp, end = 20.dp))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable(role = Role.Switch, onClick = openTimerAlertsAction)
                                 .padding(horizontal = 18.dp, vertical = 14.dp)
                                 .testTag("timer_alert_permission_row"),
                             verticalAlignment = Alignment.CenterVertically
@@ -256,24 +271,14 @@ fun SetupScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Notify when focus ends",
+                                    text = if (timerAlertsGranted) "Notify when focus ends" else "Off • tap to enable",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             NothingSwitch(
                                 checked = timerAlertsGranted,
-                                onCheckedChange = { wantEnabled ->
-                                    if (wantEnabled && !timerAlertsGranted) {
-                                        postNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            "Manage app notifications in Android Settings",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                },
+                                onCheckedChange = { openTimerAlertsAction() },
                                 useRedWhenChecked = false
                             )
                         }
@@ -295,7 +300,7 @@ fun SetupScreen(
                 }
             }
 
-            // 2. Interactive Home Screen Widgets — Visual mini-previews with 1-tap pinning
+            // Home screen widgets
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 NothingSectionLabel(title = "WIDGETS")
 
@@ -337,7 +342,7 @@ fun SetupScreen(
                 }
             }
 
-            // 3. Appearance — Sleek Segmented Capsule
+            // Theme selector
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 NothingSectionLabel(title = stringResource(R.string.setup_theme_title))
                 NothingSegmentedCapsule(
@@ -361,8 +366,9 @@ fun SetupScreen(
             ) {
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
-                        .clickable { showPrivacySheet = true }
+                        .clickable(role = Role.Button) { showPrivacySheet = true }
                         .padding(horizontal = 14.dp, vertical = 6.dp)
                         .testTag("privacy_footer_button"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -681,6 +687,28 @@ private fun PrivacyBulletRow(title: String, detail: String) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+}
+
+private fun openAppNotificationSettings(context: Context) {
+    try {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = android.net.Uri.fromParts("package", context.packageName, null)
+            }
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    } catch (_: Throwable) {
+        Toast.makeText(
+            context,
+            "Manage app notifications in Android Settings",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 }
 

@@ -73,7 +73,7 @@ class NotificationControlEngineTest {
         val silenceResult = engine.silenceSelectedPackages()
         assertTrue(silenceResult.isCompleteSuccess)
         assertEquals(3, silenceResult.succeededCount)
-        assertEquals(ControlEngineType.FALLBACK_LISTENER, silenceResult.engineUsed)
+        assertEquals(ControlEngineType.NOTIFICATION_LISTENER, silenceResult.engineUsed)
         assertTrue(repo.currentState().isSilenced)
         assertEquals(selected, repo.currentState().originalStates.keys)
         assertFalse(unselectedApp in repo.currentState().originalStates.keys)
