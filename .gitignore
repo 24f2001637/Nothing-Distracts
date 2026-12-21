@@ -16,4 +16,12 @@
 local.properties
 .env
 debug.keystore
+*.jks
+*.keystore
+*.p12
+*.pfx
+key.properties
+keystore.properties
+*.apk
+*.aab
 .android-preview/
